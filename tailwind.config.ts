@@ -47,6 +47,9 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        confirmed: "hsl(var(--confirmed))",
+        "hot-lead": "hsl(var(--hot-lead))",
+        cold: "hsl(var(--cold))",
         sidebar: {
           DEFAULT: "hsl(var(--sidebar-background))",
           foreground: "hsl(var(--sidebar-foreground))",
