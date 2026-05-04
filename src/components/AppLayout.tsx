@@ -1,16 +1,22 @@
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   LayoutDashboard, Users, Megaphone, LogOut, MessageSquareDot,
+  Calendar, BellRing, FileText, Settings as SettingsIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useState } from "react";
+import NotificationBell from "@/components/NotificationBell";
 
 const items = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/customers", label: "Customers", icon: Users },
   { to: "/campaigns", label: "Campaigns", icon: Megaphone },
+  { to: "/schedule", label: "Schedule", icon: Calendar },
+  { to: "/otn", label: "OTN Manager", icon: BellRing },
+  { to: "/logs", label: "Message Logs", icon: FileText },
+  { to: "/settings", label: "Settings", icon: SettingsIcon },
 ];
 
 export default function AppLayout() {
@@ -25,7 +31,10 @@ export default function AppLayout() {
       {/* Mobile top bar */}
       <div className="md:hidden fixed top-0 inset-x-0 z-30 h-12 bg-sidebar text-sidebar-foreground flex items-center justify-between px-4 border-b border-sidebar-border">
         <div className="flex items-center gap-2 font-semibold"><MessageSquareDot className="h-5 w-5 text-primary" /> MsgFlow</div>
-        <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)} className="text-sidebar-foreground hover:bg-sidebar-accent">Menu</Button>
+        <div className="flex items-center gap-1">
+          <NotificationBell />
+          <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)} className="text-sidebar-foreground hover:bg-sidebar-accent">Menu</Button>
+        </div>
       </div>
 
       <aside className={`${open ? "block" : "hidden"} md:block fixed md:static inset-y-0 left-0 z-20 w-60 bg-sidebar text-sidebar-foreground flex-col mt-12 md:mt-0`}>
@@ -33,7 +42,7 @@ export default function AppLayout() {
           <MessageSquareDot className="h-6 w-6 text-primary" />
           MsgFlow
         </div>
-        <nav className="flex flex-col gap-1 p-3">
+        <nav className="flex flex-col gap-1 p-3 pb-24">
           {items.map((it) => (
             <NavLink
               key={it.to}
@@ -54,7 +63,7 @@ export default function AppLayout() {
           ))}
         </nav>
 
-        <div className="mt-auto p-3 border-t border-sidebar-border absolute bottom-0 inset-x-0">
+        <div className="p-3 border-t border-sidebar-border absolute bottom-0 inset-x-0">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <div className="h-8 w-8 rounded-full bg-primary text-primary-foreground grid place-items-center text-sm font-semibold">{initial}</div>
@@ -74,6 +83,9 @@ export default function AppLayout() {
       </aside>
 
       <main className="flex-1 min-w-0 pt-12 md:pt-0">
+        <div className="hidden md:flex justify-end px-4 pt-3">
+          <NotificationBell />
+        </div>
         <Outlet />
       </main>
     </div>
