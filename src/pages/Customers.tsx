@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw } from "lucide-react";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
 
@@ -151,8 +151,18 @@ export default function Customers() {
           <h1 className="text-2xl font-semibold">Customers</h1>
           <p className="text-sm text-muted-foreground">{matchedCount} match the current filters.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 flex-wrap">
           <input ref={fileRef} type="file" accept=".csv" hidden onChange={importCsv} />
+          <Button onClick={async () => {
+            const t = toast.loading("Syncing from Meta Business Suite…");
+            const { data, error } = await supabase.functions.invoke("import-fb-customers");
+            toast.dismiss(t);
+            if (error || data?.error) return toast.error(error?.message || data?.error);
+            toast.success(`Synced: ${data.inserted} new, ${data.updated} updated (FB ${data.facebook}, IG ${data.instagram})`);
+            loadPage(0); loadCounts();
+          }}>
+            <RefreshCw className="h-4 w-4 mr-1.5" /> Sync from Meta
+          </Button>
           <Button variant="outline" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4 mr-1.5" /> Import CSV</Button>
           <Button variant="outline" onClick={exportSelected} disabled={!selectedIds.length}><Download className="h-4 w-4 mr-1.5" /> Export</Button>
         </div>
