@@ -16,27 +16,30 @@ export type Database = {
     Tables: {
       app_config: {
         Row: {
-          fb_app_secret: string | null
+          fb_app_secret_enc: string | null
           fb_page_id: string | null
-          fb_page_token: string | null
+          fb_page_token_enc: string | null
+          fb_secrets_updated_at: string | null
           id: string
           sandbox_mode: boolean
           updated_at: string
           webhook_verify_token: string | null
         }
         Insert: {
-          fb_app_secret?: string | null
+          fb_app_secret_enc?: string | null
           fb_page_id?: string | null
-          fb_page_token?: string | null
+          fb_page_token_enc?: string | null
+          fb_secrets_updated_at?: string | null
           id?: string
           sandbox_mode?: boolean
           updated_at?: string
           webhook_verify_token?: string | null
         }
         Update: {
-          fb_app_secret?: string | null
+          fb_app_secret_enc?: string | null
           fb_page_id?: string | null
-          fb_page_token?: string | null
+          fb_page_token_enc?: string | null
+          fb_secrets_updated_at?: string | null
           id?: string
           sandbox_mode?: boolean
           updated_at?: string
