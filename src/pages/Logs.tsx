@@ -37,7 +37,7 @@ export default function Logs() {
     setLoading(false);
   }
 
-  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [direction, policy]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [direction, policy, pageSize]);
 
   function exportCsv() {
     downloadCsv("message-logs.csv", rows.map((r) => ({
@@ -125,7 +125,7 @@ export default function Logs() {
               ))}
             </tbody>
           </table>
-          <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} />
+          <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} onPageSizeChange={setPageSize} />
         </CardContent>
       </Card>
     </div>
