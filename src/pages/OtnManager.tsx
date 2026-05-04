@@ -9,13 +9,12 @@ import { downloadCsv, fmtDhaka, maskPsid, relTime } from "@/lib/msgflow";
 import { BellRing, Download, Search } from "lucide-react";
 import PageNav from "@/components/PageNav";
 
-const pageSize = 25;
-
 export default function OtnManager() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [stats, setStats] = useState({ total: 0, with_token: 0 });
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
 
   useEffect(() => { setPage(0); }, [search]);
 
