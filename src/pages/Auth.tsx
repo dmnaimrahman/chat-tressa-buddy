@@ -5,7 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { MessageSquareDot } from "lucide-react";
 
@@ -28,18 +27,6 @@ export default function Auth() {
     else { toast.success("Signed in"); nav("/"); }
   }
 
-  async function signUp(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    const { error } = await supabase.auth.signUp({
-      email, password,
-      options: { emailRedirectTo: `${window.location.origin}/` },
-    });
-    setBusy(false);
-    if (error) toast.error(error.message);
-    else { toast.success("Account created — you may need to verify your email"); }
-  }
-
   return (
     <div className="min-h-screen grid place-items-center p-4 bg-gradient-to-br from-background to-secondary">
       <Card className="w-full max-w-sm">
@@ -48,41 +35,23 @@ export default function Auth() {
             <MessageSquareDot className="h-6 w-6" />
           </div>
           <CardTitle className="text-2xl">MsgFlow</CardTitle>
-          <CardDescription>Facebook Messenger Bulk Campaign Manager</CardDescription>
+          <CardDescription>Admin sign-in</CardDescription>
         </CardHeader>
         <CardContent>
-          <Tabs defaultValue="signin">
-            <TabsList className="grid w-full grid-cols-2">
-              <TabsTrigger value="signin">Sign in</TabsTrigger>
-              <TabsTrigger value="signup">Create admin</TabsTrigger>
-            </TabsList>
-            <TabsContent value="signin">
-              <form onSubmit={signIn} className="space-y-3 mt-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="e1">Email</Label>
-                  <Input id="e1" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="p1">Password</Label>
-                  <Input id="p1" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <Button type="submit" className="w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
-              </form>
-            </TabsContent>
-            <TabsContent value="signup">
-              <form onSubmit={signUp} className="space-y-3 mt-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="e2">Email</Label>
-                  <Input id="e2" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="p2">Password</Label>
-                  <Input id="p2" type="password" minLength={6} required value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <Button type="submit" className="w-full" disabled={busy}>{busy ? "Creating…" : "Create admin account"}</Button>
-              </form>
-            </TabsContent>
-          </Tabs>
+          <form onSubmit={signIn} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="password">Password</Label>
+              <Input id="password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
+            </div>
+            <Button type="submit" className="w-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
+            <p className="text-xs text-muted-foreground text-center pt-2">
+              Admin-only access. New admins must be added by an existing admin from Settings.
+            </p>
+          </form>
         </CardContent>
       </Card>
     </div>

@@ -10,6 +10,10 @@ import Dashboard from "./pages/Dashboard";
 import Customers from "./pages/Customers";
 import Campaigns from "./pages/Campaigns";
 import CampaignDetail from "./pages/CampaignDetail";
+import Schedule from "./pages/Schedule";
+import OtnManager from "./pages/OtnManager";
+import Logs from "./pages/Logs";
+import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound.tsx";
 
 const queryClient = new QueryClient();
@@ -27,6 +31,10 @@ const App = () => (
             <Route path="/customers" element={<Customers />} />
             <Route path="/campaigns" element={<Campaigns />} />
             <Route path="/campaigns/:id" element={<CampaignDetail />} />
+            <Route path="/schedule" element={<Schedule />} />
+            <Route path="/otn" element={<OtnManager />} />
+            <Route path="/logs" element={<Logs />} />
+            <Route path="/settings" element={<Settings />} />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>
