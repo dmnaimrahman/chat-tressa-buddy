@@ -160,7 +160,7 @@ export default function Campaigns() {
                     <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4 mr-1.5" /> Create your first campaign</Button>
                   )}
                 </td></tr>
-              ) : filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE).map((c) => (
+              ) : filtered.slice(page * pageSize, page * pageSize + pageSize).map((c) => (
                 <tr key={c.id} className="border-t hover:bg-muted/30">
                   <td className="p-3"><Link to={`/campaigns/${c.id}`} className="font-medium hover:underline">{c.name}</Link></td>
                   <td className="p-3"><Badge variant="outline" className={STATUS_COLORS[c.status]}>{c.status}</Badge></td>
@@ -203,7 +203,7 @@ export default function Campaigns() {
             </tbody>
           </table>
           {filtered && filtered.length > 0 && (
-            <PageNav page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} />
+            <PageNav page={page} pageSize={pageSize} total={filtered.length} onChange={setPage} />
           )}
         </CardContent>
       </Card>
