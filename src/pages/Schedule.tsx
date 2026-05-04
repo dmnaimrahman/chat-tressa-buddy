@@ -27,7 +27,7 @@ export default function Schedule() {
   }, []);
 
   // Group by date (Dhaka)
-  const grouped = (rows ?? []).reduce((acc: Record<string, any[]>, c) => {
+  const grouped: Record<string, any[]> = (rows ?? []).reduce((acc: Record<string, any[]>, c: any) => {
     const k = c.scheduled_at ? fmtDhaka(c.scheduled_at, "yyyy-MM-dd") : "Unscheduled";
     (acc[k] ??= []).push(c);
     return acc;
