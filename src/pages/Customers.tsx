@@ -97,7 +97,7 @@ export default function Customers() {
   useEffect(() => { loadCounts(); }, []);
   useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter]);
 
-  const matchedCount = rows.length + (hasMore ? "+" : "");
+  const matchedCount = total;
 
   const selectedIds = useMemo(() => Object.keys(selected).filter((k) => selected[k]), [selected]);
 
