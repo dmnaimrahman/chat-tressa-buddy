@@ -164,6 +164,7 @@ export type Database = {
           notes: string | null
           opted_in_otn: boolean
           otn_token: string | null
+          platform: string
           tags: string[]
           window_expires_at: string | null
         }
@@ -178,6 +179,7 @@ export type Database = {
           notes?: string | null
           opted_in_otn?: boolean
           otn_token?: string | null
+          platform?: string
           tags?: string[]
           window_expires_at?: string | null
         }
@@ -192,6 +194,7 @@ export type Database = {
           notes?: string | null
           opted_in_otn?: boolean
           otn_token?: string | null
+          platform?: string
           tags?: string[]
           window_expires_at?: string | null
         }
