@@ -14,7 +14,240 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      app_config: {
+        Row: {
+          fb_page_id: string | null
+          id: string
+          sandbox_mode: boolean
+          updated_at: string
+          webhook_verify_token: string | null
+        }
+        Insert: {
+          fb_page_id?: string | null
+          id?: string
+          sandbox_mode?: boolean
+          updated_at?: string
+          webhook_verify_token?: string | null
+        }
+        Update: {
+          fb_page_id?: string | null
+          id?: string
+          sandbox_mode?: boolean
+          updated_at?: string
+          webhook_verify_token?: string | null
+        }
+        Relationships: []
+      }
+      campaign_recipients: {
+        Row: {
+          campaign_id: string
+          created_at: string
+          customer_id: string
+          error_code: string | null
+          error_msg: string | null
+          id: string
+          sent_at: string | null
+          skip_reason: string | null
+          status: string
+        }
+        Insert: {
+          campaign_id: string
+          created_at?: string
+          customer_id: string
+          error_code?: string | null
+          error_msg?: string | null
+          id?: string
+          sent_at?: string | null
+          skip_reason?: string | null
+          status?: string
+        }
+        Update: {
+          campaign_id?: string
+          created_at?: string
+          customer_id?: string
+          error_code?: string | null
+          error_msg?: string | null
+          id?: string
+          sent_at?: string | null
+          skip_reason?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "campaign_recipients_campaign_id_fkey"
+            columns: ["campaign_id"]
+            isOneToOne: false
+            referencedRelation: "campaigns"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "campaign_recipients_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      campaigns: {
+        Row: {
+          batch_interval_minutes: number
+          batch_size: number
+          completed_at: string | null
+          created_at: string
+          delay_ms: number
+          dry_run: boolean
+          failed_count: number
+          id: string
+          last_batch_at: string | null
+          message_text: string
+          msg_type: string
+          name: string
+          scheduled_at: string | null
+          segment_config: Json
+          sent_count: number
+          skipped_count: number
+          status: string
+          total_recipients: number
+        }
+        Insert: {
+          batch_interval_minutes?: number
+          batch_size?: number
+          completed_at?: string | null
+          created_at?: string
+          delay_ms?: number
+          dry_run?: boolean
+          failed_count?: number
+          id?: string
+          last_batch_at?: string | null
+          message_text: string
+          msg_type: string
+          name: string
+          scheduled_at?: string | null
+          segment_config?: Json
+          sent_count?: number
+          skipped_count?: number
+          status?: string
+          total_recipients?: number
+        }
+        Update: {
+          batch_interval_minutes?: number
+          batch_size?: number
+          completed_at?: string | null
+          created_at?: string
+          delay_ms?: number
+          dry_run?: boolean
+          failed_count?: number
+          id?: string
+          last_batch_at?: string | null
+          message_text?: string
+          msg_type?: string
+          name?: string
+          scheduled_at?: string | null
+          segment_config?: Json
+          sent_count?: number
+          skipped_count?: number
+          status?: string
+          total_recipients?: number
+        }
+        Relationships: []
+      }
+      customers: {
+        Row: {
+          created_at: string
+          fb_psid: string
+          first_interaction: string | null
+          id: string
+          last_interaction: string | null
+          lead_status: string
+          name: string | null
+          notes: string | null
+          opted_in_otn: boolean
+          otn_token: string | null
+          tags: string[]
+          window_expires_at: string | null
+        }
+        Insert: {
+          created_at?: string
+          fb_psid: string
+          first_interaction?: string | null
+          id?: string
+          last_interaction?: string | null
+          lead_status?: string
+          name?: string | null
+          notes?: string | null
+          opted_in_otn?: boolean
+          otn_token?: string | null
+          tags?: string[]
+          window_expires_at?: string | null
+        }
+        Update: {
+          created_at?: string
+          fb_psid?: string
+          first_interaction?: string | null
+          id?: string
+          last_interaction?: string | null
+          lead_status?: string
+          name?: string | null
+          notes?: string | null
+          opted_in_otn?: boolean
+          otn_token?: string | null
+          tags?: string[]
+          window_expires_at?: string | null
+        }
+        Relationships: []
+      }
+      message_logs: {
+        Row: {
+          campaign_id: string | null
+          created_at: string
+          customer_id: string | null
+          direction: string
+          fb_message_id: string | null
+          fb_psid: string
+          id: string
+          message_text: string | null
+          policy_used: string | null
+        }
+        Insert: {
+          campaign_id?: string | null
+          created_at?: string
+          customer_id?: string | null
+          direction: string
+          fb_message_id?: string | null
+          fb_psid: string
+          id?: string
+          message_text?: string | null
+          policy_used?: string | null
+        }
+        Update: {
+          campaign_id?: string | null
+          created_at?: string
+          customer_id?: string | null
+          direction?: string
+          fb_message_id?: string | null
+          fb_psid?: string
+          id?: string
+          message_text?: string | null
+          policy_used?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_logs_campaign_id_fkey"
+            columns: ["campaign_id"]
+            isOneToOne: false
+            referencedRelation: "campaigns"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_logs_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
