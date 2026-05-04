@@ -17,15 +17,27 @@ function bytesToB64(bytes: Uint8Array): string {
 async function getKey(): Promise<CryptoKey> {
   const raw = Deno.env.get("FB_SECRETS_KEY");
   if (!raw) throw new Error("FB_SECRETS_KEY not configured");
-  let keyBytes: Uint8Array;
+  const trimmed = raw.trim();
+  let keyBytes: Uint8Array | null = null;
+
+  // 1) Try base64 → must be exactly 32 bytes
   try {
-    keyBytes = b64ToBytes(raw.trim());
-  } catch {
-    throw new Error("FB_SECRETS_KEY must be base64");
+    const b = b64ToBytes(trimmed);
+    if (b.length === 32) keyBytes = b;
+  } catch { /* not base64 */ }
+
+  // 2) Try 64-char hex → 32 bytes
+  if (!keyBytes && /^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    keyBytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) keyBytes[i] = parseInt(trimmed.substr(i * 2, 2), 16);
   }
-  if (keyBytes.length !== 32) {
-    throw new Error(`FB_SECRETS_KEY must decode to 32 bytes (got ${keyBytes.length})`);
+
+  // 3) Fallback: SHA-256 of the raw string → always 32 bytes
+  if (!keyBytes) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(trimmed));
+    keyBytes = new Uint8Array(digest);
   }
+
   return await crypto.subtle.importKey("raw", keyBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
 }
 
