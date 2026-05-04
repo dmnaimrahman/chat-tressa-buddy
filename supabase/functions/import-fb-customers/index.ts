@@ -108,27 +108,50 @@ Deno.serve(async (req) => {
       if (!m.includes("Instagram") && !m.includes("100")) results.errors.push(m);
     }
 
-    // Upsert customers by fb_psid
+    // Dedupe by psid (keep latest updated_time)
+    const byPsid = new Map<string, typeof convos[number]>();
     for (const c of convos) {
-      const { data: existing } = await sb.from("customers").select("id").eq("fb_psid", c.psid).maybeSingle();
-      if (existing) {
-        await sb.from("customers").update({
-          name: c.name,
-          platform: c.platform,
-          last_interaction: c.updated_time,
-        }).eq("id", existing.id);
-        results.updated++;
-      } else {
-        await sb.from("customers").insert({
-          fb_psid: c.psid,
-          name: c.name,
-          platform: c.platform,
-          first_interaction: c.updated_time,
-          last_interaction: c.updated_time,
-        });
-        results.inserted++;
-      }
+      const prev = byPsid.get(c.psid);
+      if (!prev || new Date(c.updated_time) > new Date(prev.updated_time)) byPsid.set(c.psid, c);
     }
+    const unique = [...byPsid.values()];
+
+    // Find which already exist (one query) so we can report inserted vs updated
+    const psids = unique.map((c) => c.psid);
+    const existingSet = new Set<string>();
+    if (psids.length) {
+      const { data: existingRows } = await sb.from("customers").select("fb_psid").in("fb_psid", psids);
+      for (const r of existingRows ?? []) existingSet.add(r.fb_psid);
+    }
+
+    const newOnes = unique.filter((c) => !existingSet.has(c.psid));
+    const existingOnes = unique.filter((c) => existingSet.has(c.psid));
+
+    // Insert new in chunks
+    const CHUNK = 500;
+    for (let i = 0; i < newOnes.length; i += CHUNK) {
+      const chunk = newOnes.slice(i, i + CHUNK).map((c) => ({
+        fb_psid: c.psid,
+        name: c.name,
+        platform: c.platform,
+        first_interaction: c.updated_time,
+        last_interaction: c.updated_time,
+      }));
+      const { error } = await sb.from("customers").insert(chunk);
+      if (error) results.errors.push(`insert: ${error.message}`);
+    }
+    // Update existing in parallel batches (don't touch first_interaction)
+    await Promise.all(
+      existingOnes.map((c) =>
+        sb.from("customers").update({
+          name: c.name,
+          platform: c.platform,
+          last_interaction: c.updated_time,
+        }).eq("fb_psid", c.psid),
+      ),
+    );
+    results.inserted = newOnes.length;
+    results.updated = existingOnes.length;
 
     return json({ ok: true, ...results });
   } catch (e) {
