@@ -17,27 +17,28 @@ export default function Logs() {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState<number | undefined>(undefined);
   const [direction, setDirection] = useState<"all" | "inbound" | "outbound">("all");
   const [policy, setPolicy] = useState<string>("all");
   const [search, setSearch] = useState("");
 
-  async function loadPage(reset = false) {
+  async function loadPage(p: number) {
     setLoading(true);
-    const p = reset ? 0 : page;
-    let q = supabase.from("message_logs").select("*, customers(name, fb_psid), campaigns(name)").order("created_at", { ascending: false });
+    let q = supabase.from("message_logs")
+      .select("*, customers(name, fb_psid), campaigns(name)", { count: "exact" })
+      .order("created_at", { ascending: false });
     if (direction !== "all") q = q.eq("direction", direction);
     if (policy !== "all") q = q.eq("policy_used", policy);
     if (search) q = q.or(`fb_psid.ilike.%${search}%,message_text.ilike.%${search}%`);
     q = q.range(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE - 1);
-    const { data } = await q;
-    setRows(reset ? (data ?? []) : [...rows, ...(data ?? [])]);
-    setHasMore((data?.length ?? 0) === PAGE_SIZE);
-    if (reset) setPage(0);
+    const { data, count } = await q;
+    setRows(data ?? []);
+    setTotal(count ?? 0);
+    setPage(p);
     setLoading(false);
   }
 
-  useEffect(() => { loadPage(true); /* eslint-disable-next-line */ }, [direction, policy]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [direction, policy]);
 
   function exportCsv() {
     downloadCsv("message-logs.csv", rows.map((r) => ({
