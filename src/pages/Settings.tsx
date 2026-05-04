@@ -106,6 +106,16 @@ export default function Settings() {
                   <Label>Webhook Verify Token</Label>
                   <Input value={cfg.webhook_verify_token ?? ""} onChange={(e) => setCfg({ ...cfg, webhook_verify_token: e.target.value })} placeholder="Random string" />
                 </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Facebook Page Access Token</Label>
+                  <Input type="password" autoComplete="off" value={cfg.fb_page_token ?? ""} onChange={(e) => setCfg({ ...cfg, fb_page_token: e.target.value })} placeholder="EAAG... (long-lived page token)" />
+                  <p className="text-xs text-muted-foreground">Meta Developer Console → Your App → Messenger → Page access token</p>
+                </div>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label>Facebook App Secret</Label>
+                  <Input type="password" autoComplete="off" value={cfg.fb_app_secret ?? ""} onChange={(e) => setCfg({ ...cfg, fb_app_secret: e.target.value })} placeholder="App secret from Meta Developer Console" />
+                  <p className="text-xs text-muted-foreground">Used to verify incoming webhook signatures.</p>
+                </div>
               </div>
               <label className="flex items-center justify-between p-3 border rounded-lg">
                 <div>
