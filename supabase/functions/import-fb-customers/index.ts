@@ -108,27 +108,37 @@ Deno.serve(async (req) => {
       if (!m.includes("Instagram") && !m.includes("100")) results.errors.push(m);
     }
 
-    // Upsert customers by fb_psid
+    // Dedupe by psid (keep latest updated_time)
+    const byPsid = new Map<string, typeof convos[number]>();
     for (const c of convos) {
-      const { data: existing } = await sb.from("customers").select("id").eq("fb_psid", c.psid).maybeSingle();
-      if (existing) {
-        await sb.from("customers").update({
-          name: c.name,
-          platform: c.platform,
-          last_interaction: c.updated_time,
-        }).eq("id", existing.id);
-        results.updated++;
-      } else {
-        await sb.from("customers").insert({
-          fb_psid: c.psid,
-          name: c.name,
-          platform: c.platform,
-          first_interaction: c.updated_time,
-          last_interaction: c.updated_time,
-        });
-        results.inserted++;
-      }
+      const prev = byPsid.get(c.psid);
+      if (!prev || new Date(c.updated_time) > new Date(prev.updated_time)) byPsid.set(c.psid, c);
     }
+    const unique = [...byPsid.values()];
+
+    // Find which already exist (one query) so we can report inserted vs updated
+    const psids = unique.map((c) => c.psid);
+    const existingSet = new Set<string>();
+    if (psids.length) {
+      const { data: existingRows } = await sb.from("customers").select("fb_psid").in("fb_psid", psids);
+      for (const r of existingRows ?? []) existingSet.add(r.fb_psid);
+    }
+
+    // Batch upsert in chunks of 500
+    const CHUNK = 500;
+    for (let i = 0; i < unique.length; i += CHUNK) {
+      const chunk = unique.slice(i, i + CHUNK).map((c) => ({
+        fb_psid: c.psid,
+        name: c.name,
+        platform: c.platform,
+        first_interaction: c.updated_time,
+        last_interaction: c.updated_time,
+      }));
+      const { error } = await sb.from("customers").upsert(chunk, { onConflict: "fb_psid", ignoreDuplicates: false });
+      if (error) results.errors.push(error.message);
+    }
+    results.inserted = unique.filter((c) => !existingSet.has(c.psid)).length;
+    results.updated = unique.length - results.inserted;
 
     return json({ ok: true, ...results });
   } catch (e) {
