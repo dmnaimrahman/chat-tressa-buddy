@@ -124,21 +124,34 @@ Deno.serve(async (req) => {
       for (const r of existingRows ?? []) existingSet.add(r.fb_psid);
     }
 
-    // Batch upsert in chunks of 500
+    const newOnes = unique.filter((c) => !existingSet.has(c.psid));
+    const existingOnes = unique.filter((c) => existingSet.has(c.psid));
+
+    // Insert new in chunks
     const CHUNK = 500;
-    for (let i = 0; i < unique.length; i += CHUNK) {
-      const chunk = unique.slice(i, i + CHUNK).map((c) => ({
+    for (let i = 0; i < newOnes.length; i += CHUNK) {
+      const chunk = newOnes.slice(i, i + CHUNK).map((c) => ({
         fb_psid: c.psid,
         name: c.name,
         platform: c.platform,
         first_interaction: c.updated_time,
         last_interaction: c.updated_time,
       }));
-      const { error } = await sb.from("customers").upsert(chunk, { onConflict: "fb_psid", ignoreDuplicates: false });
-      if (error) results.errors.push(error.message);
+      const { error } = await sb.from("customers").insert(chunk);
+      if (error) results.errors.push(`insert: ${error.message}`);
     }
-    results.inserted = unique.filter((c) => !existingSet.has(c.psid)).length;
-    results.updated = unique.length - results.inserted;
+    // Update existing in parallel batches (don't touch first_interaction)
+    await Promise.all(
+      existingOnes.map((c) =>
+        sb.from("customers").update({
+          name: c.name,
+          platform: c.platform,
+          last_interaction: c.updated_time,
+        }).eq("fb_psid", c.psid),
+      ),
+    );
+    results.inserted = newOnes.length;
+    results.updated = existingOnes.length;
 
     return json({ ok: true, ...results });
   } catch (e) {
