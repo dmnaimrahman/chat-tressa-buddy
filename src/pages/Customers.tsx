@@ -137,7 +137,7 @@ export default function Customers() {
         }));
         const { error } = await supabase.from("customers").upsert(payload, { onConflict: "fb_psid" });
         if (error) toast.error(error.message);
-        else { toast.success(`Imported ${payload.length} customers`); loadPage(true); loadCounts(); }
+        else { toast.success(`Imported ${payload.length} customers`); loadPage(0); loadCounts(); }
       },
     });
     if (fileRef.current) fileRef.current.value = "";
