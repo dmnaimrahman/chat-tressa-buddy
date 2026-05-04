@@ -11,12 +11,11 @@ import { downloadCsv, fmtDhaka, maskPsid } from "@/lib/msgflow";
 import { Download, FileText, Search } from "lucide-react";
 import PageNav from "@/components/PageNav";
 
-const PAGE_SIZE = 25;
-
 export default function Logs() {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState<number | undefined>(undefined);
   const [direction, setDirection] = useState<"all" | "inbound" | "outbound">("all");
   const [policy, setPolicy] = useState<string>("all");
