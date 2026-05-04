@@ -93,7 +93,7 @@ export default function OtnManager() {
                 Array.from({ length: 4 }).map((_, i) => <tr key={i} className="border-t"><td colSpan={4} className="p-3"><Skeleton className="h-6 w-full" /></td></tr>)
               ) : filtered.length === 0 ? (
                 <tr><td colSpan={4} className="p-12 text-center text-muted-foreground">No opted-in customers yet.</td></tr>
-              ) : filtered.map((r) => (
+              ) : pageRows.map((r) => (
                 <tr key={r.id} className="border-t hover:bg-muted/30">
                   <td className="p-3 font-medium">{r.name ?? <span className="text-muted-foreground">Unknown</span>}</td>
                   <td className="p-3 font-mono text-xs text-muted-foreground">{maskPsid(r.fb_psid)}</td>
@@ -107,6 +107,7 @@ export default function OtnManager() {
               ))}
             </tbody>
           </table>
+          {filtered.length > 0 && <PageNav page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} />}
         </CardContent>
       </Card>
     </div>
