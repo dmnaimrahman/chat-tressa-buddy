@@ -1,0 +1,429 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
+import { toast } from "sonner";
+import { Upload, Download, Filter, X } from "lucide-react";
+import Papa from "papaparse";
+
+const TIME_RANGES = [
+  { v: "all", l: "All time" },
+  { v: "today", l: "Today" },
+  { v: "7d", l: "Last 7 days" },
+  { v: "15d", l: "Last 15 days" },
+  { v: "1m", l: "Last 30 days" },
+  { v: "2m", l: "Last 2 months" },
+  { v: "3m", l: "Last 3 months" },
+];
+
+function rangeStart(v: string) {
+  const now = Date.now();
+  switch (v) {
+    case "today": return new Date(now - 86400000).toISOString();
+    case "7d": return new Date(now - 7 * 86400000).toISOString();
+    case "15d": return new Date(now - 15 * 86400000).toISOString();
+    case "1m": return new Date(now - 30 * 86400000).toISOString();
+    case "2m": return new Date(now - 60 * 86400000).toISOString();
+    case "3m": return new Date(now - 90 * 86400000).toISOString();
+    default: return null;
+  }
+}
+
+const PAGE_SIZE = 50;
+
+export default function Customers() {
+  const [statuses, setStatuses] = useState<LeadStatus[]>([]);
+  const [time, setTime] = useState("all");
+  const [windowFilter, setWindowFilter] = useState<"all" | "active" | "expired">("all");
+  const [otnFilter, setOtnFilter] = useState<"all" | "yes" | "no">("all");
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [rows, setRows] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [openId, setOpenId] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  function buildQuery(forCount = false) {
+    let q = supabase.from("customers").select(forCount ? "*" : "*", forCount ? { count: "exact", head: true } : undefined);
+    if (statuses.length) q = q.in("lead_status", statuses);
+    const start = rangeStart(time);
+    if (start) q = q.gte("last_interaction", start);
+    if (windowFilter === "active") q = q.gt("window_expires_at", new Date().toISOString());
+    if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
+    if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
+    if (otnFilter === "no") q = q.eq("opted_in_otn", false);
+    return q;
+  }
+
+  async function loadCounts() {
+    const { data } = await supabase.from("customers").select("lead_status");
+    const c: Record<string, number> = {};
+    LEAD_STATUSES.forEach((s) => (c[s] = 0));
+    (data ?? []).forEach((r: any) => { c[r.lead_status] = (c[r.lead_status] ?? 0) + 1; });
+    setCounts(c);
+  }
+
+  async function loadPage(reset = false) {
+    setLoading(true);
+    const p = reset ? 0 : page;
+    const from = p * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    let q = buildQuery() as any;
+    q = q.order("last_interaction", { ascending: false }).range(from, to);
+    const { data, error } = await q;
+    if (error) toast.error(error.message);
+    setRows(reset ? (data ?? []) : [...rows, ...(data ?? [])]);
+    setHasMore((data?.length ?? 0) === PAGE_SIZE);
+    if (reset) setPage(0);
+    setLoading(false);
+  }
+
+  useEffect(() => { loadCounts(); }, []);
+  useEffect(() => { loadPage(true); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter]);
+
+  const matchedCount = rows.length + (hasMore ? "+" : "");
+
+  const selectedIds = useMemo(() => Object.keys(selected).filter((k) => selected[k]), [selected]);
+
+  async function bulkSetStatus(s: LeadStatus) {
+    if (!selectedIds.length) return;
+    const { error } = await supabase.from("customers").update({ lead_status: s }).in("id", selectedIds);
+    if (error) return toast.error(error.message);
+    toast.success(`Updated ${selectedIds.length} customers`);
+    setSelected({});
+    loadPage(true); loadCounts();
+  }
+
+  function exportSelected() {
+    const list = rows.filter((r) => selectedIds.includes(r.id));
+    if (!list.length) return toast.error("Select rows first");
+    downloadCsv("customers.csv", list.map((c) => ({
+      fb_psid: c.fb_psid, name: c.name, lead_status: c.lead_status,
+      last_interaction: c.last_interaction, window_expires_at: c.window_expires_at,
+      opted_in_otn: c.opted_in_otn, tags: c.tags?.join("|") ?? "",
+    })));
+  }
+
+  function importCsv(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    Papa.parse(file, {
+      header: true, skipEmptyLines: true,
+      complete: async (res) => {
+        const rows = (res.data as any[]).filter((r) => r.fb_psid);
+        if (!rows.length) return toast.error("No rows with fb_psid found");
+        const payload = rows.map((r) => ({
+          fb_psid: String(r.fb_psid).trim(),
+          name: r.name || null,
+          lead_status: LEAD_STATUSES.includes(r.lead_status) ? r.lead_status : "intake",
+          first_interaction: r.first_interaction || null,
+          last_interaction: r.last_interaction || null,
+        }));
+        const { error } = await supabase.from("customers").upsert(payload, { onConflict: "fb_psid" });
+        if (error) toast.error(error.message);
+        else { toast.success(`Imported ${payload.length} customers`); loadPage(true); loadCounts(); }
+      },
+    });
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  return (
+    <div className="p-4 md:p-6 max-w-[1600px] mx-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Customers</h1>
+          <p className="text-sm text-muted-foreground">{matchedCount} {typeof matchedCount === "string" ? "" : "match"} the current filters.</p>
+        </div>
+        <div className="flex gap-2">
+          <input ref={fileRef} type="file" accept=".csv" hidden onChange={importCsv} />
+          <Button variant="outline" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4 mr-1.5" /> Import CSV</Button>
+          <Button variant="outline" onClick={exportSelected} disabled={!selectedIds.length}><Download className="h-4 w-4 mr-1.5" /> Export</Button>
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-[260px_1fr] gap-4">
+        {/* Filter sidebar */}
+        <div className="space-y-4">
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><Filter className="h-4 w-4" />Lead Status</CardTitle></CardHeader>
+            <CardContent className="space-y-2">
+              {LEAD_STATUSES.map((s) => (
+                <label key={s} className="flex items-center justify-between text-sm cursor-pointer">
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      checked={statuses.includes(s)}
+                      onCheckedChange={(v) => setStatuses(v ? [...statuses, s] : statuses.filter((x) => x !== s))}
+                    />
+                    <span>{LEAD_LABELS[s]}</span>
+                  </div>
+                  <span className="text-xs text-muted-foreground">{counts[s] ?? 0}</span>
+                </label>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">Last Interaction</CardTitle></CardHeader>
+            <CardContent>
+              <Select value={time} onValueChange={setTime}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>{TIME_RANGES.map((r) => <SelectItem key={r.v} value={r.v}>{r.l}</SelectItem>)}</SelectContent>
+              </Select>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">24h Window</CardTitle></CardHeader>
+            <CardContent>
+              <Tabs value={windowFilter} onValueChange={(v) => setWindowFilter(v as any)}>
+                <TabsList className="grid grid-cols-3 w-full">
+                  <TabsTrigger value="all">All</TabsTrigger>
+                  <TabsTrigger value="active">Active</TabsTrigger>
+                  <TabsTrigger value="expired">Expired</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">OTN Opt-in</CardTitle></CardHeader>
+            <CardContent>
+              <Tabs value={otnFilter} onValueChange={(v) => setOtnFilter(v as any)}>
+                <TabsList className="grid grid-cols-3 w-full">
+                  <TabsTrigger value="all">All</TabsTrigger>
+                  <TabsTrigger value="yes">Opted in</TabsTrigger>
+                  <TabsTrigger value="no">Not</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div>
+          {selectedIds.length > 0 && (
+            <Card className="mb-3">
+              <CardContent className="p-3 flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium">{selectedIds.length} selected</span>
+                <Select onValueChange={(v) => bulkSetStatus(v as LeadStatus)}>
+                  <SelectTrigger className="w-48"><SelectValue placeholder="Change lead status" /></SelectTrigger>
+                  <SelectContent>{LEAD_STATUSES.map((s) => <SelectItem key={s} value={s}>{LEAD_LABELS[s]}</SelectItem>)}</SelectContent>
+                </Select>
+                <Button size="sm" variant="outline" onClick={() => setSelected({})}><X className="h-4 w-4" /></Button>
+              </CardContent>
+            </Card>
+          )}
+          <Card>
+            <CardContent className="p-0 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-muted/60 text-xs uppercase text-muted-foreground">
+                  <tr>
+                    <th className="p-3 w-8"><Checkbox checked={rows.length > 0 && rows.every((r) => selected[r.id])} onCheckedChange={(v) => {
+                      const next: Record<string, boolean> = {};
+                      if (v) rows.forEach((r) => (next[r.id] = true));
+                      setSelected(next);
+                    }} /></th>
+                    <th className="text-left p-3">Name</th>
+                    <th className="text-left p-3">PSID</th>
+                    <th className="text-left p-3">Lead Status</th>
+                    <th className="text-left p-3">Last Interaction</th>
+                    <th className="text-left p-3">24h Window</th>
+                    <th className="text-left p-3">OTN</th>
+                    <th className="text-left p-3">Tags</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading && rows.length === 0 ? (
+                    Array.from({ length: 6 }).map((_, i) => (
+                      <tr key={i} className="border-t"><td colSpan={8} className="p-3"><Skeleton className="h-6 w-full" /></td></tr>
+                    ))
+                  ) : rows.length === 0 ? (
+                    <tr><td colSpan={8} className="p-12 text-center text-muted-foreground">
+                      <div className="text-base font-medium mb-1">No customers match these filters</div>
+                      <div className="text-sm">Try clearing filters or import a CSV.</div>
+                    </td></tr>
+                  ) : rows.map((r) => {
+                    const active = r.window_expires_at && new Date(r.window_expires_at).getTime() > Date.now();
+                    return (
+                      <tr key={r.id} className="border-t hover:bg-muted/30 cursor-pointer" onClick={(e) => {
+                        const target = e.target as HTMLElement;
+                        if (target.closest("input,button,a")) return;
+                        setOpenId(r.id);
+                      }}>
+                        <td className="p-3" onClick={(e) => e.stopPropagation()}>
+                          <Checkbox checked={!!selected[r.id]} onCheckedChange={(v) => setSelected({ ...selected, [r.id]: !!v })} />
+                        </td>
+                        <td className="p-3 font-medium">{r.name ?? <span className="text-muted-foreground">Unknown User</span>}</td>
+                        <td className="p-3 font-mono text-xs text-muted-foreground">{maskPsid(r.fb_psid)}</td>
+                        <td className="p-3"><Badge variant="outline" className={LEAD_COLORS[r.lead_status as LeadStatus]}>{LEAD_LABELS[r.lead_status as LeadStatus]}</Badge></td>
+                        <td className="p-3 text-muted-foreground">{relTime(r.last_interaction)}</td>
+                        <td className="p-3">
+                          {active
+                            ? <Badge className="bg-status-running/15 text-status-running border-status-running/30" variant="outline">Active</Badge>
+                            : <Badge className="bg-status-failed/15 text-status-failed border-status-failed/30" variant="outline">Expired</Badge>}
+                        </td>
+                        <td className="p-3 text-xs">{r.opted_in_otn ? "Yes" : "No"}</td>
+                        <td className="p-3 text-xs">{r.tags?.length ? r.tags.join(", ") : <span className="text-muted-foreground">—</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {hasMore && (
+                <div className="p-3 text-center border-t">
+                  <Button variant="outline" size="sm" onClick={() => { setPage(page + 1); setTimeout(() => loadPage(false), 0); }}>Load more</Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(true); loadCounts(); }} />
+    </div>
+  );
+}
+
+function CustomerDrawer({ id, onClose, onChanged }: { id: string | null; onClose: () => void; onChanged: () => void }) {
+  const [c, setC] = useState<any>(null);
+  const [logs, setLogs] = useState<any[]>([]);
+  const [campaigns, setCampaigns] = useState<any[]>([]);
+  const [notes, setNotes] = useState("");
+  const [tag, setTag] = useState("");
+  const saveTimer = useRef<any>(null);
+
+  useEffect(() => {
+    if (!id) return;
+    (async () => {
+      const { data: cust } = await supabase.from("customers").select("*").eq("id", id).single();
+      setC(cust); setNotes(cust?.notes ?? "");
+      const { data: lg } = await supabase.from("message_logs").select("*").eq("customer_id", id).order("created_at", { ascending: false }).limit(50);
+      setLogs(lg ?? []);
+      const { data: cr } = await supabase.from("campaign_recipients").select("*, campaigns(name)").eq("customer_id", id).order("created_at", { ascending: false }).limit(20);
+      setCampaigns(cr ?? []);
+    })();
+  }, [id]);
+
+  function debouncedNotes(v: string) {
+    setNotes(v);
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(async () => {
+      const { error } = await supabase.from("customers").update({ notes: v }).eq("id", id!);
+      if (!error) toast.success("Notes saved", { duration: 1200 });
+    }, 700);
+  }
+
+  async function setStatus(s: LeadStatus) {
+    const { error } = await supabase.from("customers").update({ lead_status: s }).eq("id", id!);
+    if (error) return toast.error(error.message);
+    setC({ ...c, lead_status: s });
+    onChanged();
+  }
+
+  async function addTag() {
+    if (!tag.trim()) return;
+    const next = Array.from(new Set([...(c.tags ?? []), tag.trim()]));
+    const { error } = await supabase.from("customers").update({ tags: next }).eq("id", id!);
+    if (error) return toast.error(error.message);
+    setC({ ...c, tags: next }); setTag("");
+  }
+  async function removeTag(t: string) {
+    const next = (c.tags ?? []).filter((x: string) => x !== t);
+    await supabase.from("customers").update({ tags: next }).eq("id", id!);
+    setC({ ...c, tags: next });
+  }
+
+  if (!id || !c) return <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}><SheetContent /></Sheet>;
+
+  const initials = (c.name ?? "U U").split(" ").map((s: string) => s[0]).slice(0, 2).join("").toUpperCase();
+
+  return (
+    <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}>
+      <SheetContent className="w-full sm:max-w-lg overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>Customer Details</SheetTitle>
+        </SheetHeader>
+        <div className="mt-4 space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="h-12 w-12 rounded-full bg-primary text-primary-foreground grid place-items-center font-semibold">{initials}</div>
+            <div>
+              <div className="font-semibold">{c.name ?? "Unknown User"}</div>
+              <div className="text-xs font-mono text-muted-foreground">{c.fb_psid}</div>
+            </div>
+          </div>
+
+          <div>
+            <Label className="text-xs">Lead status</Label>
+            <Select value={c.lead_status} onValueChange={(v) => setStatus(v as LeadStatus)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>{LEAD_STATUSES.map((s) => <SelectItem key={s} value={s}>{LEAD_LABELS[s]}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+
+          <div>
+            <Label className="text-xs">Notes</Label>
+            <Textarea value={notes} onChange={(e) => debouncedNotes(e.target.value)} rows={3} placeholder="Auto-saves as you type…" />
+          </div>
+
+          <div>
+            <Label className="text-xs">Tags</Label>
+            <div className="flex flex-wrap gap-2 mt-1">
+              {(c.tags ?? []).map((t: string) => (
+                <Badge key={t} variant="secondary" className="gap-1">
+                  {t}
+                  <button onClick={() => removeTag(t)}><X className="h-3 w-3" /></button>
+                </Badge>
+              ))}
+              {(c.tags ?? []).length === 0 && <span className="text-xs text-muted-foreground">No tags</span>}
+            </div>
+            <div className="flex gap-2 mt-2">
+              <Input value={tag} onChange={(e) => setTag(e.target.value)} placeholder="New tag" onKeyDown={(e) => e.key === "Enter" && addTag()} />
+              <Button onClick={addTag} variant="outline">Add</Button>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-sm font-medium mb-2">Message Timeline</div>
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-2">
+              {logs.length === 0 && <div className="text-xs text-muted-foreground">No messages yet.</div>}
+              {logs.map((m) => (
+                <div key={m.id} className={`p-2 rounded-md border text-sm ${m.direction === "inbound" ? "bg-secondary" : "bg-primary/5 border-primary/20"}`}>
+                  <div className="text-[10px] uppercase text-muted-foreground mb-0.5">{m.direction} • {fmtDhaka(m.created_at, "dd MMM hh:mm a")}</div>
+                  <div>{m.message_text}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="text-sm font-medium mb-2">Campaigns Received</div>
+            <div className="space-y-1">
+              {campaigns.length === 0 && <div className="text-xs text-muted-foreground">No campaigns yet.</div>}
+              {campaigns.map((cr: any) => (
+                <div key={cr.id} className="flex items-center justify-between text-sm border-b py-1">
+                  <span>{cr.campaigns?.name ?? "—"}</span>
+                  <Badge variant="outline" className="text-xs">{cr.status}</Badge>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

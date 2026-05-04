@@ -1,0 +1,81 @@
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import {
+  LayoutDashboard, Users, Megaphone, LogOut, MessageSquareDot,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { useState } from "react";
+
+const items = [
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/customers", label: "Customers", icon: Users },
+  { to: "/campaigns", label: "Campaigns", icon: Megaphone },
+];
+
+export default function AppLayout() {
+  const session = useAuth();
+  const nav = useNavigate();
+  const [open, setOpen] = useState(false);
+
+  const initial = session?.user?.email?.[0]?.toUpperCase() ?? "A";
+
+  return (
+    <div className="min-h-screen flex w-full bg-background">
+      {/* Mobile top bar */}
+      <div className="md:hidden fixed top-0 inset-x-0 z-30 h-12 bg-sidebar text-sidebar-foreground flex items-center justify-between px-4 border-b border-sidebar-border">
+        <div className="flex items-center gap-2 font-semibold"><MessageSquareDot className="h-5 w-5 text-primary" /> MsgFlow</div>
+        <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)} className="text-sidebar-foreground hover:bg-sidebar-accent">Menu</Button>
+      </div>
+
+      <aside className={`${open ? "block" : "hidden"} md:block fixed md:static inset-y-0 left-0 z-20 w-60 bg-sidebar text-sidebar-foreground flex-col mt-12 md:mt-0`}>
+        <div className="hidden md:flex h-16 items-center gap-2 px-5 font-semibold text-lg border-b border-sidebar-border">
+          <MessageSquareDot className="h-6 w-6 text-primary" />
+          MsgFlow
+        </div>
+        <nav className="flex flex-col gap-1 p-3">
+          {items.map((it) => (
+            <NavLink
+              key={it.to}
+              to={it.to}
+              end={it.end}
+              onClick={() => setOpen(false)}
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors ${
+                  isActive
+                    ? "bg-sidebar-accent text-sidebar-foreground font-medium"
+                    : "text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                }`
+              }
+            >
+              <it.icon className="h-4 w-4" />
+              {it.label}
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="mt-auto p-3 border-t border-sidebar-border absolute bottom-0 inset-x-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="h-8 w-8 rounded-full bg-primary text-primary-foreground grid place-items-center text-sm font-semibold">{initial}</div>
+              <div className="text-xs text-sidebar-foreground/70 truncate">{session?.user?.email}</div>
+            </div>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              onClick={async () => { await supabase.auth.signOut(); nav("/auth"); }}
+              aria-label="Sign out"
+            >
+              <LogOut className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      </aside>
+
+      <main className="flex-1 min-w-0 pt-12 md:pt-0">
+        <Outlet />
+      </main>
+    </div>
+  );
+}
