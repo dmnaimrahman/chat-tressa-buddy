@@ -284,11 +284,7 @@ export default function Customers() {
                   })}
                 </tbody>
               </table>
-              {hasMore && (
-                <div className="p-3 text-center border-t">
-                  <Button variant="outline" size="sm" onClick={() => { setPage(page + 1); setTimeout(() => loadPage(false), 0); }}>Load more</Button>
-                </div>
-              )}
+              <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
             </CardContent>
           </Card>
         </div>
