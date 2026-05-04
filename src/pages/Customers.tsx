@@ -148,7 +148,7 @@ export default function Customers() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h1 className="text-2xl font-semibold">Customers</h1>
-          <p className="text-sm text-muted-foreground">{matchedCount} {typeof matchedCount === "string" ? "" : "match"} the current filters.</p>
+          <p className="text-sm text-muted-foreground">{matchedCount} match the current filters.</p>
         </div>
         <div className="flex gap-2">
           <input ref={fileRef} type="file" accept=".csv" hidden onChange={importCsv} />
