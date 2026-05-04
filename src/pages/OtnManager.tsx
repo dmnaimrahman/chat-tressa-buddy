@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -7,6 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { downloadCsv, fmtDhaka, maskPsid, relTime } from "@/lib/msgflow";
 import { BellRing, Download, Search } from "lucide-react";
+import PageNav from "@/components/PageNav";
+
+const PAGE_SIZE = 25;
 
 export default function OtnManager() {
   const [rows, setRows] = useState<any[] | null>(null);
