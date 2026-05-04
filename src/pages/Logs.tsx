@@ -81,9 +81,9 @@ export default function Logs() {
             <Search className="h-4 w-4 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input className="pl-8" placeholder="Search PSID or message…" value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && loadPage(true)} />
+              onKeyDown={(e) => e.key === "Enter" && loadPage(0)} />
           </div>
-          <Button size="sm" variant="secondary" onClick={() => loadPage(true)}>Search</Button>
+          <Button size="sm" variant="secondary" onClick={() => loadPage(0)}>Search</Button>
         </CardContent>
       </Card>
 
