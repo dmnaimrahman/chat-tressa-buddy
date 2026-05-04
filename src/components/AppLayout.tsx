@@ -33,6 +33,7 @@ export default function AppLayout() {
       <div className="md:hidden fixed top-0 inset-x-0 z-30 h-12 bg-sidebar text-sidebar-foreground flex items-center justify-between px-4 border-b border-sidebar-border">
         <div className="flex items-center gap-2 font-semibold"><MessageSquareDot className="h-5 w-5 text-primary" /> MsgFlow</div>
         <div className="flex items-center gap-1">
+          <ThemeToggle />
           <NotificationBell />
           <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)} className="text-sidebar-foreground hover:bg-sidebar-accent">Menu</Button>
         </div>
