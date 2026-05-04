@@ -21,9 +21,12 @@ export default function Settings() {
   const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [busy, setBusy] = useState(false);
+  const [secretStatus, setSecretStatus] = useState<any>(null);
+  const [pageTokenInput, setPageTokenInput] = useState("");
+  const [appSecretInput, setAppSecretInput] = useState("");
 
   async function loadCfg() {
-    const { data } = await supabase.from("app_config").select("*").limit(1).maybeSingle();
+    const { data } = await supabase.from("app_config").select("id, fb_page_id, webhook_verify_token, sandbox_mode").limit(1).maybeSingle();
     setCfg(data ?? { fb_page_id: "", webhook_verify_token: "", sandbox_mode: true });
   }
   async function loadAdmins() {
@@ -31,15 +34,17 @@ export default function Settings() {
     if (error) toast.error(error.message);
     setAdmins(data?.admins ?? []);
   }
-  useEffect(() => { loadCfg(); loadAdmins(); }, []);
+  async function loadSecretStatus() {
+    const { data, error } = await supabase.functions.invoke("fb-secrets-status");
+    if (!error) setSecretStatus(data);
+  }
+  useEffect(() => { loadCfg(); loadAdmins(); loadSecretStatus(); }, []);
 
   async function saveCfg() {
     setBusy(true);
     const payload = {
       fb_page_id: cfg.fb_page_id || null,
       webhook_verify_token: cfg.webhook_verify_token || null,
-      fb_page_token: cfg.fb_page_token || null,
-      fb_app_secret: cfg.fb_app_secret || null,
       sandbox_mode: !!cfg.sandbox_mode,
       updated_at: new Date().toISOString(),
     };
@@ -49,6 +54,23 @@ export default function Settings() {
     setBusy(false);
     if (error) toast.error(error.message);
     else { toast.success("Settings saved"); loadCfg(); }
+  }
+
+  async function saveSecrets() {
+    if (!pageTokenInput && !appSecretInput) {
+      toast.error("Enter at least one secret to update");
+      return;
+    }
+    setBusy(true);
+    const body: Record<string, string> = {};
+    if (pageTokenInput) body.fb_page_token = pageTokenInput;
+    if (appSecretInput) body.fb_app_secret = appSecretInput;
+    const { data, error } = await supabase.functions.invoke("fb-secrets-set", { body });
+    setBusy(false);
+    if (error || data?.error) return toast.error(error?.message || data?.error);
+    toast.success("Encrypted & stored securely");
+    setPageTokenInput(""); setAppSecretInput("");
+    loadSecretStatus();
   }
 
   async function addAdmin(e: React.FormEvent) {
@@ -106,16 +128,50 @@ export default function Settings() {
                   <Label>Webhook Verify Token</Label>
                   <Input value={cfg.webhook_verify_token ?? ""} onChange={(e) => setCfg({ ...cfg, webhook_verify_token: e.target.value })} placeholder="Random string" />
                 </div>
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label>Facebook Page Access Token</Label>
-                  <Input type="password" autoComplete="off" value={cfg.fb_page_token ?? ""} onChange={(e) => setCfg({ ...cfg, fb_page_token: e.target.value })} placeholder="EAAG... (long-lived page token)" />
-                  <p className="text-xs text-muted-foreground">Meta Developer Console → Your App → Messenger → Page access token</p>
+              <div className="sm:col-span-2 space-y-3 p-3 border rounded-lg bg-muted/30">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <div className="font-medium text-sm">Encrypted Facebook Secrets</div>
+                    <div className="text-xs text-muted-foreground">
+                      Stored AES-GCM encrypted. Values are never sent back to the browser.
+                    </div>
+                  </div>
+                  {secretStatus?.updated_at && (
+                    <Badge variant="secondary" className="text-xs">
+                      Updated {fmtDhaka(secretStatus.updated_at, "dd MMM, hh:mm a")}
+                    </Badge>
+                  )}
                 </div>
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label>Facebook App Secret</Label>
-                  <Input type="password" autoComplete="off" value={cfg.fb_app_secret ?? ""} onChange={(e) => setCfg({ ...cfg, fb_app_secret: e.target.value })} placeholder="App secret from Meta Developer Console" />
-                  <p className="text-xs text-muted-foreground">Used to verify incoming webhook signatures.</p>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Page Access Token</Label>
+                    <div className="text-xs text-muted-foreground">
+                      {secretStatus?.page_token
+                        ? <>Set · ends in <span className="font-mono">…{secretStatus.page_token.last4}</span></>
+                        : <span className="text-amber-600">Not set</span>}
+                    </div>
+                    <Input type="password" autoComplete="off" value={pageTokenInput}
+                      onChange={(e) => setPageTokenInput(e.target.value)}
+                      placeholder="EAAG… (paste to replace)" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">App Secret</Label>
+                    <div className="text-xs text-muted-foreground">
+                      {secretStatus?.app_secret
+                        ? <>Set · ends in <span className="font-mono">…{secretStatus.app_secret.last4}</span></>
+                        : <span className="text-amber-600">Not set</span>}
+                    </div>
+                    <Input type="password" autoComplete="off" value={appSecretInput}
+                      onChange={(e) => setAppSecretInput(e.target.value)}
+                      placeholder="App secret (paste to replace)" />
+                  </div>
                 </div>
+                <div className="flex justify-end">
+                  <Button size="sm" variant="secondary" onClick={saveSecrets} disabled={busy}>
+                    {busy ? "Encrypting…" : "Encrypt & save secrets"}
+                  </Button>
+                </div>
+              </div>
               </div>
               <label className="flex items-center justify-between p-3 border rounded-lg">
                 <div>
