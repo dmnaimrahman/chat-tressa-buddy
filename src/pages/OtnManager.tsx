@@ -106,7 +106,7 @@ export default function OtnManager() {
               ))}
             </tbody>
           </table>
-          {filtered.length > 0 && <PageNav page={page} pageSize={pageSize} total={filtered.length} onChange={setPage} />}
+          {filtered.length > 0 && <PageNav page={page} pageSize={pageSize} total={filtered.length} onChange={setPage} onPageSizeChange={setPageSize} />}
         </CardContent>
       </Card>
     </div>

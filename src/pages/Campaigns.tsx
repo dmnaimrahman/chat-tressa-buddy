@@ -21,7 +21,7 @@ import PageNav from "@/components/PageNav";
 type SortKey = "name" | "scheduled_at" | "created_at";
 type SortDir = "asc" | "desc";
 const STATUSES = ["all", "draft", "scheduled", "running", "paused", "completed", "failed"] as const;
-const PAGE_SIZE = 15;
+
 
 export default function Campaigns() {
   const [rows, setRows] = useState<any[] | null>(null);
@@ -31,6 +31,7 @@ export default function Campaigns() {
   const [sortKey, setSortKey] = useState<SortKey>("created_at");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(12);
 
   useEffect(() => { setPage(0); }, [search, statusFilter, sortKey, sortDir]);
 
