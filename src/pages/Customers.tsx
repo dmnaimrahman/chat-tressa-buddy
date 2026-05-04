@@ -82,8 +82,8 @@ export default function Customers() {
 
   async function loadPage(p: number) {
     setLoading(true);
-    const from = p * PAGE_SIZE;
-    const to = from + PAGE_SIZE - 1;
+    const from = p * pageSize;
+    const to = from + pageSize - 1;
     let q = buildQuery() as any;
     q = q.order("last_interaction", { ascending: false }).range(from, to);
     const { data, error, count } = await q;
@@ -284,7 +284,7 @@ export default function Customers() {
                   })}
                 </tbody>
               </table>
-              <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
+              <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} />
             </CardContent>
           </Card>
         </div>
