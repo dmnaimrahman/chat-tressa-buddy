@@ -11,12 +11,11 @@ import { downloadCsv, fmtDhaka, maskPsid } from "@/lib/msgflow";
 import { Download, FileText, Search } from "lucide-react";
 import PageNav from "@/components/PageNav";
 
-const PAGE_SIZE = 25;
-
 export default function Logs() {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(25);
   const [total, setTotal] = useState<number | undefined>(undefined);
   const [direction, setDirection] = useState<"all" | "inbound" | "outbound">("all");
   const [policy, setPolicy] = useState<string>("all");
@@ -30,7 +29,7 @@ export default function Logs() {
     if (direction !== "all") q = q.eq("direction", direction);
     if (policy !== "all") q = q.eq("policy_used", policy);
     if (search) q = q.or(`fb_psid.ilike.%${search}%,message_text.ilike.%${search}%`);
-    q = q.range(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE - 1);
+    q = q.range(p * pageSize, p * pageSize + pageSize - 1);
     const { data, count } = await q;
     setRows(data ?? []);
     setTotal(count ?? 0);
@@ -38,7 +37,7 @@ export default function Logs() {
     setLoading(false);
   }
 
-  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [direction, policy]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [direction, policy, pageSize]);
 
   function exportCsv() {
     downloadCsv("message-logs.csv", rows.map((r) => ({
@@ -126,7 +125,7 @@ export default function Logs() {
               ))}
             </tbody>
           </table>
-          <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
+          <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} onPageSizeChange={setPageSize} />
         </CardContent>
       </Card>
     </div>

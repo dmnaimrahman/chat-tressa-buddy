@@ -44,13 +44,13 @@ function rangeStart(v: string) {
   }
 }
 
-const PAGE_SIZE = 25;
-
 export default function Customers() {
   const [statuses, setStatuses] = useState<LeadStatus[]>([]);
   const [time, setTime] = useState("all");
   const [windowFilter, setWindowFilter] = useState<"all" | "active" | "expired">("all");
   const [otnFilter, setOtnFilter] = useState<"all" | "yes" | "no">("all");
+  const [platformFilter, setPlatformFilter] = useState<"all" | "facebook" | "instagram">("all");
+  const [pageSize, setPageSize] = useState(25);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -69,6 +69,7 @@ export default function Customers() {
     if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
     if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
     if (otnFilter === "no") q = q.eq("opted_in_otn", false);
+    if (platformFilter !== "all") q = q.eq("platform", platformFilter);
     return q;
   }
 
@@ -82,8 +83,8 @@ export default function Customers() {
 
   async function loadPage(p: number) {
     setLoading(true);
-    const from = p * PAGE_SIZE;
-    const to = from + PAGE_SIZE - 1;
+    const from = p * pageSize;
+    const to = from + pageSize - 1;
     let q = buildQuery() as any;
     q = q.order("last_interaction", { ascending: false }).range(from, to);
     const { data, error, count } = await q;
@@ -95,7 +96,7 @@ export default function Customers() {
   }
 
   useEffect(() => { loadCounts(); }, []);
-  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter, platformFilter, pageSize]);
 
   const matchedCount = total;
 
@@ -213,6 +214,18 @@ export default function Customers() {
               </Tabs>
             </CardContent>
           </Card>
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">Platform</CardTitle></CardHeader>
+            <CardContent>
+              <Tabs value={platformFilter} onValueChange={(v) => setPlatformFilter(v as any)}>
+                <TabsList className="grid grid-cols-3 w-full">
+                  <TabsTrigger value="all">All</TabsTrigger>
+                  <TabsTrigger value="facebook">FB</TabsTrigger>
+                  <TabsTrigger value="instagram">IG</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </CardContent>
+          </Card>
         </div>
 
         <div>
@@ -268,7 +281,12 @@ export default function Customers() {
                         <td className="p-3" onClick={(e) => e.stopPropagation()}>
                           <Checkbox checked={!!selected[r.id]} onCheckedChange={(v) => setSelected({ ...selected, [r.id]: !!v })} />
                         </td>
-                        <td className="p-3 font-medium">{r.name ?? <span className="text-muted-foreground">Unknown User</span>}</td>
+                        <td className="p-3 font-medium">
+                          <div className="flex items-center gap-2">
+                            <span className={`h-2 w-2 rounded-full ${r.platform === "instagram" ? "bg-pink-500" : "bg-blue-500"}`} title={r.platform} />
+                            {r.name ?? <span className="text-muted-foreground">Unknown User</span>}
+                          </div>
+                        </td>
                         <td className="p-3 font-mono text-xs text-muted-foreground">{maskPsid(r.fb_psid)}</td>
                         <td className="p-3"><Badge variant="outline" className={LEAD_COLORS[r.lead_status as LeadStatus]}>{LEAD_LABELS[r.lead_status as LeadStatus]}</Badge></td>
                         <td className="p-3 text-muted-foreground">{relTime(r.last_interaction)}</td>
@@ -284,7 +302,7 @@ export default function Customers() {
                   })}
                 </tbody>
               </table>
-              <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
+              <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} onPageSizeChange={setPageSize} pageSizeOptions={[12, 25, 50]} />
             </CardContent>
           </Card>
         </div>
