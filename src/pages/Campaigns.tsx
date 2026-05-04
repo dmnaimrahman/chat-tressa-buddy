@@ -16,10 +16,12 @@ import { STATUS_COLORS, fmtDhaka } from "@/lib/msgflow";
 import { toast } from "sonner";
 import { Plus, Pause, Play, Copy, Trash2, Search, ArrowUp, ArrowDown } from "lucide-react";
 import CampaignBuilder from "@/components/CampaignBuilder";
+import PageNav from "@/components/PageNav";
 
 type SortKey = "name" | "scheduled_at" | "created_at";
 type SortDir = "asc" | "desc";
 const STATUSES = ["all", "draft", "scheduled", "running", "paused", "completed", "failed"] as const;
+const PAGE_SIZE = 15;
 
 export default function Campaigns() {
   const [rows, setRows] = useState<any[] | null>(null);
@@ -28,6 +30,9 @@ export default function Campaigns() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sortKey, setSortKey] = useState<SortKey>("created_at");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [page, setPage] = useState(0);
+
+  useEffect(() => { setPage(0); }, [search, statusFilter, sortKey, sortDir]);
 
   const filtered = useMemo(() => {
     if (!rows) return null;
@@ -154,7 +159,7 @@ export default function Campaigns() {
                     <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4 mr-1.5" /> Create your first campaign</Button>
                   )}
                 </td></tr>
-              ) : filtered.map((c) => (
+              ) : filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE).map((c) => (
                 <tr key={c.id} className="border-t hover:bg-muted/30">
                   <td className="p-3"><Link to={`/campaigns/${c.id}`} className="font-medium hover:underline">{c.name}</Link></td>
                   <td className="p-3"><Badge variant="outline" className={STATUS_COLORS[c.status]}>{c.status}</Badge></td>
@@ -196,6 +201,9 @@ export default function Campaigns() {
               ))}
             </tbody>
           </table>
+          {filtered && filtered.length > 0 && (
+            <PageNav page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} />
+          )}
         </CardContent>
       </Card>
 

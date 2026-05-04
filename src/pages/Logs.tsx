@@ -9,34 +9,36 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadCsv, fmtDhaka, maskPsid } from "@/lib/msgflow";
 import { Download, FileText, Search } from "lucide-react";
+import PageNav from "@/components/PageNav";
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
 
 export default function Logs() {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState<number | undefined>(undefined);
   const [direction, setDirection] = useState<"all" | "inbound" | "outbound">("all");
   const [policy, setPolicy] = useState<string>("all");
   const [search, setSearch] = useState("");
 
-  async function loadPage(reset = false) {
+  async function loadPage(p: number) {
     setLoading(true);
-    const p = reset ? 0 : page;
-    let q = supabase.from("message_logs").select("*, customers(name, fb_psid), campaigns(name)").order("created_at", { ascending: false });
+    let q = supabase.from("message_logs")
+      .select("*, customers(name, fb_psid), campaigns(name)", { count: "exact" })
+      .order("created_at", { ascending: false });
     if (direction !== "all") q = q.eq("direction", direction);
     if (policy !== "all") q = q.eq("policy_used", policy);
     if (search) q = q.or(`fb_psid.ilike.%${search}%,message_text.ilike.%${search}%`);
     q = q.range(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE - 1);
-    const { data } = await q;
-    setRows(reset ? (data ?? []) : [...rows, ...(data ?? [])]);
-    setHasMore((data?.length ?? 0) === PAGE_SIZE);
-    if (reset) setPage(0);
+    const { data, count } = await q;
+    setRows(data ?? []);
+    setTotal(count ?? 0);
+    setPage(p);
     setLoading(false);
   }
 
-  useEffect(() => { loadPage(true); /* eslint-disable-next-line */ }, [direction, policy]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [direction, policy]);
 
   function exportCsv() {
     downloadCsv("message-logs.csv", rows.map((r) => ({
@@ -79,9 +81,9 @@ export default function Logs() {
             <Search className="h-4 w-4 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input className="pl-8" placeholder="Search PSID or message…" value={search}
               onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && loadPage(true)} />
+              onKeyDown={(e) => e.key === "Enter" && loadPage(0)} />
           </div>
-          <Button size="sm" variant="secondary" onClick={() => loadPage(true)}>Search</Button>
+          <Button size="sm" variant="secondary" onClick={() => loadPage(0)}>Search</Button>
         </CardContent>
       </Card>
 
@@ -124,11 +126,7 @@ export default function Logs() {
               ))}
             </tbody>
           </table>
-          {hasMore && (
-            <div className="p-3 text-center border-t">
-              <Button variant="outline" size="sm" onClick={() => { setPage(page + 1); setTimeout(() => loadPage(false), 0); }}>Load more</Button>
-            </div>
-          )}
+          <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
         </CardContent>
       </Card>
     </div>

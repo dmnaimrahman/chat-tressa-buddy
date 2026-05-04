@@ -19,6 +19,7 @@ import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsi
 import { toast } from "sonner";
 import { Upload, Download, Filter, X } from "lucide-react";
 import Papa from "papaparse";
+import PageNav from "@/components/PageNav";
 
 const TIME_RANGES = [
   { v: "all", l: "All time" },
@@ -43,7 +44,7 @@ function rangeStart(v: string) {
   }
 }
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 25;
 
 export default function Customers() {
   const [statuses, setStatuses] = useState<LeadStatus[]>([]);
@@ -54,13 +55,13 @@ export default function Customers() {
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
+  const [total, setTotal] = useState<number>(0);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [openId, setOpenId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function buildQuery(forCount = false) {
-    let q = supabase.from("customers").select(forCount ? "*" : "*", forCount ? { count: "exact", head: true } : undefined);
+    let q = supabase.from("customers").select(forCount ? "*" : "*", forCount ? { count: "exact", head: true } : { count: "exact" });
     if (statuses.length) q = q.in("lead_status", statuses);
     const start = rangeStart(time);
     if (start) q = q.gte("last_interaction", start);
@@ -79,25 +80,24 @@ export default function Customers() {
     setCounts(c);
   }
 
-  async function loadPage(reset = false) {
+  async function loadPage(p: number) {
     setLoading(true);
-    const p = reset ? 0 : page;
     const from = p * PAGE_SIZE;
     const to = from + PAGE_SIZE - 1;
     let q = buildQuery() as any;
     q = q.order("last_interaction", { ascending: false }).range(from, to);
-    const { data, error } = await q;
+    const { data, error, count } = await q;
     if (error) toast.error(error.message);
-    setRows(reset ? (data ?? []) : [...rows, ...(data ?? [])]);
-    setHasMore((data?.length ?? 0) === PAGE_SIZE);
-    if (reset) setPage(0);
+    setRows(data ?? []);
+    setTotal(count ?? 0);
+    setPage(p);
     setLoading(false);
   }
 
   useEffect(() => { loadCounts(); }, []);
-  useEffect(() => { loadPage(true); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter]);
 
-  const matchedCount = rows.length + (hasMore ? "+" : "");
+  const matchedCount = total;
 
   const selectedIds = useMemo(() => Object.keys(selected).filter((k) => selected[k]), [selected]);
 
@@ -107,7 +107,7 @@ export default function Customers() {
     if (error) return toast.error(error.message);
     toast.success(`Updated ${selectedIds.length} customers`);
     setSelected({});
-    loadPage(true); loadCounts();
+    loadPage(0); loadCounts();
   }
 
   function exportSelected() {
@@ -137,7 +137,7 @@ export default function Customers() {
         }));
         const { error } = await supabase.from("customers").upsert(payload, { onConflict: "fb_psid" });
         if (error) toast.error(error.message);
-        else { toast.success(`Imported ${payload.length} customers`); loadPage(true); loadCounts(); }
+        else { toast.success(`Imported ${payload.length} customers`); loadPage(0); loadCounts(); }
       },
     });
     if (fileRef.current) fileRef.current.value = "";
@@ -148,7 +148,7 @@ export default function Customers() {
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h1 className="text-2xl font-semibold">Customers</h1>
-          <p className="text-sm text-muted-foreground">{matchedCount} {typeof matchedCount === "string" ? "" : "match"} the current filters.</p>
+          <p className="text-sm text-muted-foreground">{matchedCount} match the current filters.</p>
         </div>
         <div className="flex gap-2">
           <input ref={fileRef} type="file" accept=".csv" hidden onChange={importCsv} />
@@ -284,17 +284,13 @@ export default function Customers() {
                   })}
                 </tbody>
               </table>
-              {hasMore && (
-                <div className="p-3 text-center border-t">
-                  <Button variant="outline" size="sm" onClick={() => { setPage(page + 1); setTimeout(() => loadPage(false), 0); }}>Load more</Button>
-                </div>
-              )}
+              <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
             </CardContent>
           </Card>
         </div>
       </div>
 
-      <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(true); loadCounts(); }} />
+      <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(page); loadCounts(); }} />
     </div>
   );
 }

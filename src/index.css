@@ -61,6 +61,52 @@
 
     --radius: 0.75rem;
   }
+
+  .dark {
+    /* Facebook-like dark theme */
+    --background: 220 7% 13%;        /* #1c1e21 */
+    --foreground: 210 12% 92%;       /* #e4e6eb */
+
+    --card: 220 7% 18%;              /* #242526 */
+    --card-foreground: 210 12% 92%;
+
+    --popover: 220 7% 18%;
+    --popover-foreground: 210 12% 92%;
+
+    --primary: 214 89% 58%;          /* fb blue */
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 220 6% 22%;
+    --secondary-foreground: 210 12% 92%;
+
+    --muted: 220 6% 22%;
+    --muted-foreground: 215 10% 65%;
+
+    --accent: 214 89% 58%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 75% 55%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 220 6% 26%;
+    --input: 220 6% 26%;
+    --ring: 214 89% 58%;
+
+    --status-running: 158 60% 48%;
+    --status-scheduled: 38 92% 55%;
+    --status-done: 217 90% 65%;
+    --status-failed: 0 75% 60%;
+    --status-paused: 215 10% 60%;
+
+    --sidebar-background: 220 8% 10%;     /* #18191a */
+    --sidebar-foreground: 210 12% 92%;
+    --sidebar-primary: 214 89% 58%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 220 6% 18%;
+    --sidebar-accent-foreground: 210 12% 92%;
+    --sidebar-border: 220 6% 22%;
+    --sidebar-ring: 214 89% 58%;
+  }
 }
 
 @layer base {

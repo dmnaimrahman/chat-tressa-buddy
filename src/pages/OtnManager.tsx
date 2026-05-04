@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -7,11 +7,17 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { downloadCsv, fmtDhaka, maskPsid, relTime } from "@/lib/msgflow";
 import { BellRing, Download, Search } from "lucide-react";
+import PageNav from "@/components/PageNav";
+
+const PAGE_SIZE = 25;
 
 export default function OtnManager() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [stats, setStats] = useState({ total: 0, with_token: 0 });
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+
+  useEffect(() => { setPage(0); }, [search]);
 
   async function load() {
     const { data, count } = await supabase
@@ -28,11 +34,12 @@ export default function OtnManager() {
   }
   useEffect(() => { load(); }, []);
 
-  const filtered = (rows ?? []).filter((r) => {
+  const filtered = useMemo(() => (rows ?? []).filter((r) => {
     if (!search) return true;
     const q = search.toLowerCase();
     return (r.name ?? "").toLowerCase().includes(q) || r.fb_psid.includes(q);
-  });
+  }), [rows, search]);
+  const pageRows = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
 
   function exportAll() {
     downloadCsv("otn-opted-in.csv", (rows ?? []).map((c) => ({
@@ -86,7 +93,7 @@ export default function OtnManager() {
                 Array.from({ length: 4 }).map((_, i) => <tr key={i} className="border-t"><td colSpan={4} className="p-3"><Skeleton className="h-6 w-full" /></td></tr>)
               ) : filtered.length === 0 ? (
                 <tr><td colSpan={4} className="p-12 text-center text-muted-foreground">No opted-in customers yet.</td></tr>
-              ) : filtered.map((r) => (
+              ) : pageRows.map((r) => (
                 <tr key={r.id} className="border-t hover:bg-muted/30">
                   <td className="p-3 font-medium">{r.name ?? <span className="text-muted-foreground">Unknown</span>}</td>
                   <td className="p-3 font-mono text-xs text-muted-foreground">{maskPsid(r.fb_psid)}</td>
@@ -100,6 +107,7 @@ export default function OtnManager() {
               ))}
             </tbody>
           </table>
+          {filtered.length > 0 && <PageNav page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} />}
         </CardContent>
       </Card>
     </div>

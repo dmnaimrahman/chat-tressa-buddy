@@ -8,6 +8,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useState } from "react";
 import NotificationBell from "@/components/NotificationBell";
+import ThemeToggle from "@/components/ThemeToggle";
 
 const items = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
@@ -32,6 +33,7 @@ export default function AppLayout() {
       <div className="md:hidden fixed top-0 inset-x-0 z-30 h-12 bg-sidebar text-sidebar-foreground flex items-center justify-between px-4 border-b border-sidebar-border">
         <div className="flex items-center gap-2 font-semibold"><MessageSquareDot className="h-5 w-5 text-primary" /> MsgFlow</div>
         <div className="flex items-center gap-1">
+          <ThemeToggle />
           <NotificationBell />
           <Button variant="ghost" size="sm" onClick={() => setOpen((v) => !v)} className="text-sidebar-foreground hover:bg-sidebar-accent">Menu</Button>
         </div>
@@ -83,7 +85,8 @@ export default function AppLayout() {
       </aside>
 
       <main className="flex-1 min-w-0 pt-12 md:pt-0">
-        <div className="hidden md:flex justify-end px-4 pt-3">
+        <div className="hidden md:flex justify-end items-center gap-1 px-4 pt-3">
+          <ThemeToggle />
           <NotificationBell />
         </div>
         <Outlet />
