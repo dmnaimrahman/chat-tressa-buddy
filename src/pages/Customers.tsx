@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X, RefreshCw } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw, Sparkles } from "lucide-react";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
 
@@ -162,6 +162,19 @@ export default function Customers() {
             loadPage(0); loadCounts();
           }}>
             <RefreshCw className="h-4 w-4 mr-1.5" /> Sync from Meta
+          </Button>
+          <Button variant="outline" onClick={async () => {
+            const ids = selectedIds.length ? selectedIds : undefined;
+            const t = toast.loading(ids ? `AI classifying ${ids.length}…` : "AI classifying intake leads…");
+            const { data, error } = await supabase.functions.invoke("ai-classify-leads", {
+              body: ids ? { customer_ids: ids } : { only_intake: true, limit: 50 },
+            });
+            toast.dismiss(t);
+            if (error || data?.error) return toast.error(error?.message || data?.error);
+            toast.success(`AI: ${data.ordered} ordered, ${data.potential} potential, ${data.not_potential} not, ${data.intake} intake`);
+            loadPage(0); loadCounts();
+          }}>
+            <Sparkles className="h-4 w-4 mr-1.5" /> AI Classify
           </Button>
           <Button variant="outline" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4 mr-1.5" /> Import CSV</Button>
           <Button variant="outline" onClick={exportSelected} disabled={!selectedIds.length}><Download className="h-4 w-4 mr-1.5" /> Export</Button>
