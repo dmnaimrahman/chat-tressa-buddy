@@ -107,7 +107,7 @@ export default function Customers() {
     if (error) return toast.error(error.message);
     toast.success(`Updated ${selectedIds.length} customers`);
     setSelected({});
-    loadPage(true); loadCounts();
+    loadPage(0); loadCounts();
   }
 
   function exportSelected() {
