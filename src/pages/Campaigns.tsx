@@ -201,6 +201,9 @@ export default function Campaigns() {
               ))}
             </tbody>
           </table>
+          {filtered && filtered.length > 0 && (
+            <PageNav page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} />
+          )}
         </CardContent>
       </Card>
 
