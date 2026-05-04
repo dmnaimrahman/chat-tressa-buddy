@@ -9,7 +9,7 @@ import { downloadCsv, fmtDhaka, maskPsid, relTime } from "@/lib/msgflow";
 import { BellRing, Download, Search } from "lucide-react";
 import PageNav from "@/components/PageNav";
 
-const PAGE_SIZE = 25;
+const pageSize = 25;
 
 export default function OtnManager() {
   const [rows, setRows] = useState<any[] | null>(null);
@@ -39,7 +39,7 @@ export default function OtnManager() {
     const q = search.toLowerCase();
     return (r.name ?? "").toLowerCase().includes(q) || r.fb_psid.includes(q);
   }), [rows, search]);
-  const pageRows = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
+  const pageRows = filtered.slice(page * pageSize, page * pageSize + pageSize);
 
   function exportAll() {
     downloadCsv("otn-opted-in.csv", (rows ?? []).map((c) => ({
@@ -107,7 +107,7 @@ export default function OtnManager() {
               ))}
             </tbody>
           </table>
-          {filtered.length > 0 && <PageNav page={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} />}
+          {filtered.length > 0 && <PageNav page={page} pageSize={pageSize} total={filtered.length} onChange={setPage} />}
         </CardContent>
       </Card>
     </div>

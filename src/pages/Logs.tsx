@@ -29,7 +29,7 @@ export default function Logs() {
     if (direction !== "all") q = q.eq("direction", direction);
     if (policy !== "all") q = q.eq("policy_used", policy);
     if (search) q = q.or(`fb_psid.ilike.%${search}%,message_text.ilike.%${search}%`);
-    q = q.range(p * PAGE_SIZE, p * PAGE_SIZE + PAGE_SIZE - 1);
+    q = q.range(p * pageSize, p * pageSize + pageSize - 1);
     const { data, count } = await q;
     setRows(data ?? []);
     setTotal(count ?? 0);
@@ -125,7 +125,7 @@ export default function Logs() {
               ))}
             </tbody>
           </table>
-          <PageNav page={page} pageSize={PAGE_SIZE} total={total} onChange={loadPage} />
+          <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} />
         </CardContent>
       </Card>
     </div>
