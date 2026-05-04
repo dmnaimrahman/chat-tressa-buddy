@@ -66,16 +66,22 @@ async function fetchAllConversations(pageId: string, token: string, platform: "f
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    const auth = req.headers.get("Authorization");
-    if (!auth) return json({ error: "unauthorized" }, 401);
+    const auth = req.headers.get("Authorization") ?? "";
+    const token = auth.replace(/^Bearer\s+/i, "");
 
-    const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
-    const { data: u } = await userClient.auth.getUser();
-    if (!u?.user) return json({ error: "unauthorized" }, 401);
+    // Allow either: (a) service-role key (cron) OR (b) authenticated admin user
+    const isServiceRole = token && token === SERVICE;
+    if (!isServiceRole) {
+      if (!auth) return json({ error: "unauthorized" }, 401);
+      const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
+      const { data: u } = await userClient.auth.getUser();
+      if (!u?.user) return json({ error: "unauthorized" }, 401);
+      const sbCheck = createClient(SUPABASE_URL, SERVICE);
+      const { data: isAdmin } = await sbCheck.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+      if (!isAdmin) return json({ error: "forbidden" }, 403);
+    }
 
     const sb = createClient(SUPABASE_URL, SERVICE);
-    const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
-    if (!isAdmin) return json({ error: "forbidden" }, 403);
 
     const token = await getPageToken(sb);
     const pageId = await getPageId(sb);
