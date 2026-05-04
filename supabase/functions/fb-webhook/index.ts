@@ -53,6 +53,8 @@ Deno.serve(async (req) => {
     try {
       const body = JSON.parse(raw);
       for (const entry of body.entry ?? []) {
+        // Instagram messages come via entry.messaging too, but the object is "instagram"
+        const platform = body.object === "instagram" ? "instagram" : "facebook";
         for (const ev of entry.messaging ?? []) {
           const psid = ev.sender?.id;
           if (!psid) continue;
@@ -65,10 +67,12 @@ Deno.serve(async (req) => {
               await sb.from("customers").update({
                 last_interaction: now.toISOString(),
                 window_expires_at: expires.toISOString(),
+                platform,
               }).eq("id", existing.id);
             } else {
               await sb.from("customers").insert({
                 fb_psid: psid,
+                platform,
                 first_interaction: now.toISOString(),
                 last_interaction: now.toISOString(),
                 window_expires_at: expires.toISOString(),
