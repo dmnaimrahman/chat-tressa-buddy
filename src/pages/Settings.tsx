@@ -127,7 +127,7 @@ export default function Settings() {
                 <div className="space-y-1.5">
                   <Label>Webhook Verify Token</Label>
                   <Input value={cfg.webhook_verify_token ?? ""} onChange={(e) => setCfg({ ...cfg, webhook_verify_token: e.target.value })} placeholder="Random string" />
-              </div>
+                </div>
               <div className="sm:col-span-2 space-y-3 p-3 border rounded-lg bg-muted/30">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
