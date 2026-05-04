@@ -15,6 +15,9 @@ export default function OtnManager() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [stats, setStats] = useState({ total: 0, with_token: 0 });
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+
+  useEffect(() => { setPage(0); }, [search]);
 
   async function load() {
     const { data, count } = await supabase
