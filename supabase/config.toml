@@ -1,1 +1,4 @@
 project_id = "oruagjdhyaudlzneyrac"
+
+[functions.analyze-conversations]
+verify_jwt = false
