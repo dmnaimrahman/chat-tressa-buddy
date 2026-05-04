@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X, RefreshCw } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw, Sparkles } from "lucide-react";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
 
