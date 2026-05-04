@@ -214,6 +214,18 @@ export default function Customers() {
               </Tabs>
             </CardContent>
           </Card>
+          <Card>
+            <CardHeader className="pb-2"><CardTitle className="text-sm">Platform</CardTitle></CardHeader>
+            <CardContent>
+              <Tabs value={platformFilter} onValueChange={(v) => setPlatformFilter(v as any)}>
+                <TabsList className="grid grid-cols-3 w-full">
+                  <TabsTrigger value="all">All</TabsTrigger>
+                  <TabsTrigger value="facebook">FB</TabsTrigger>
+                  <TabsTrigger value="instagram">IG</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </CardContent>
+          </Card>
         </div>
 
         <div>
