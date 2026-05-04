@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent } from "@/components/ui/card";
@@ -6,18 +6,63 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { STATUS_COLORS, fmtDhaka } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Plus, Pause, Play, Copy, Trash2 } from "lucide-react";
+import { Plus, Pause, Play, Copy, Trash2, Search, ArrowUp, ArrowDown } from "lucide-react";
 import CampaignBuilder from "@/components/CampaignBuilder";
+
+type SortKey = "name" | "scheduled_at" | "created_at";
+type SortDir = "asc" | "desc";
+const STATUSES = ["all", "draft", "scheduled", "running", "paused", "completed", "failed"] as const;
 
 export default function Campaigns() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [sortKey, setSortKey] = useState<SortKey>("created_at");
+  const [sortDir, setSortDir] = useState<SortDir>("desc");
+
+  const filtered = useMemo(() => {
+    if (!rows) return null;
+    const q = search.trim().toLowerCase();
+    let r = rows.filter((c) => {
+      if (statusFilter !== "all" && c.status !== statusFilter) return false;
+      if (q && !(c.name ?? "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+    r = [...r].sort((a, b) => {
+      let av: any = a[sortKey], bv: any = b[sortKey];
+      if (sortKey === "name") {
+        av = (av ?? "").toLowerCase(); bv = (bv ?? "").toLowerCase();
+        return sortDir === "asc" ? av.localeCompare(bv) : bv.localeCompare(av);
+      }
+      const at = av ? new Date(av).getTime() : 0;
+      const bt = bv ? new Date(bv).getTime() : 0;
+      return sortDir === "asc" ? at - bt : bt - at;
+    });
+    return r;
+  }, [rows, search, statusFilter, sortKey, sortDir]);
+
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { all: rows?.length ?? 0 };
+    rows?.forEach((r) => { c[r.status] = (c[r.status] ?? 0) + 1; });
+    return c;
+  }, [rows]);
+
+  function toggleSort(k: SortKey) {
+    if (sortKey === k) setSortDir(sortDir === "asc" ? "desc" : "asc");
+    else { setSortKey(k); setSortDir(k === "name" ? "asc" : "desc"); }
+  }
+  const SortIcon = ({ k }: { k: SortKey }) =>
+    sortKey !== k ? <span className="inline-block w-3" /> :
+      sortDir === "asc" ? <ArrowUp className="h-3 w-3 inline" /> : <ArrowDown className="h-3 w-3 inline" />;
 
   async function load() {
     const { data, error } = await supabase.from("campaigns").select("*").order("created_at", { ascending: false });
