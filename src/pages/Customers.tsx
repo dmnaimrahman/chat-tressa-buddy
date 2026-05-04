@@ -290,7 +290,7 @@ export default function Customers() {
         </div>
       </div>
 
-      <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(true); loadCounts(); }} />
+      <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(page); loadCounts(); }} />
     </div>
   );
 }
