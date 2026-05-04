@@ -34,11 +34,12 @@ export default function OtnManager() {
   }
   useEffect(() => { load(); }, []);
 
-  const filtered = (rows ?? []).filter((r) => {
+  const filtered = useMemo(() => (rows ?? []).filter((r) => {
     if (!search) return true;
     const q = search.toLowerCase();
     return (r.name ?? "").toLowerCase().includes(q) || r.fb_psid.includes(q);
-  });
+  }), [rows, search]);
+  const pageRows = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
 
   function exportAll() {
     downloadCsv("otn-opted-in.csv", (rows ?? []).map((c) => ({
