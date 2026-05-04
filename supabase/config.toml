@@ -1,4 +1,4 @@
 project_id = "oruagjdhyaudlzneyrac"
 
-[functions.analyze-conversations]
+[functions.fb-webhook]
 verify_jwt = false
