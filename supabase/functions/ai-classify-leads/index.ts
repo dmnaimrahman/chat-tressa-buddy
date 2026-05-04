@@ -1,0 +1,154 @@
+// Admin: classify customers' lead_status by reading their FB/IG conversations
+// via Graph API and asking Lovable AI (Gemini) to evaluate the chat.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { decryptSecret } from "../_shared/fb-crypto.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY")!;
+
+function json(b: unknown, status = 200) {
+  return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+
+async function getPageToken(sb: ReturnType<typeof createClient>): Promise<string | null> {
+  const { data } = await sb.from("app_config").select("fb_page_token_enc").limit(1).maybeSingle();
+  if (data?.fb_page_token_enc) {
+    try { return await decryptSecret(data.fb_page_token_enc); } catch { /* */ }
+  }
+  return Deno.env.get("FB_PAGE_TOKEN") ?? null;
+}
+async function getPageId(sb: ReturnType<typeof createClient>): Promise<string | null> {
+  const { data } = await sb.from("app_config").select("fb_page_id").limit(1).maybeSingle();
+  return data?.fb_page_id || Deno.env.get("FB_PAGE_ID") || null;
+}
+
+// Fetch the recent messages between page and a specific PSID
+async function fetchMessagesForPsid(pageId: string, token: string, psid: string, platform: string) {
+  const base = "https://graph.facebook.com/v19.0";
+  // Find conversation with this user
+  const convUrl = new URL(`${base}/${pageId}/conversations`);
+  convUrl.searchParams.set("user_id", psid);
+  convUrl.searchParams.set("fields", "id");
+  if (platform === "instagram") convUrl.searchParams.set("platform", "instagram");
+  convUrl.searchParams.set("access_token", token);
+  const cr = await fetch(convUrl.toString());
+  const cj: any = await cr.json();
+  if (!cr.ok) throw new Error(`conv lookup: ${JSON.stringify(cj)}`);
+  const convId = cj.data?.[0]?.id;
+  if (!convId) return [];
+
+  const msgUrl = new URL(`${base}/${convId}`);
+  msgUrl.searchParams.set("fields", "messages.limit(25){message,from,created_time}");
+  msgUrl.searchParams.set("access_token", token);
+  const mr = await fetch(msgUrl.toString());
+  const mj: any = await mr.json();
+  if (!mr.ok) throw new Error(`msg fetch: ${JSON.stringify(mj)}`);
+  const msgs = (mj.messages?.data ?? []).reverse(); // oldest first
+  return msgs.map((m: any) => ({
+    from: m.from?.id === pageId ? "page" : "customer",
+    text: m.message ?? "",
+    at: m.created_time,
+  }));
+}
+
+async function classifyWithAI(name: string | null, msgs: { from: string; text: string }[]) {
+  if (!msgs.length) return { status: "intake", reason: "no messages" };
+  const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
+  const sys = `You analyse Facebook/Instagram Page chats (Bangla & English mixed) and classify the customer's lead status.
+Return ONLY via the tool call. Categories:
+- "ordered": clear order confirmation by page or customer (e.g. "your order is confirmed", "অর্ডার কনফার্ম", "ami nicchi", payment/address shared & accepted).
+- "potential": customer asked about product/price/availability but no confirmation yet.
+- "not_potential": only greetings, spam, irrelevant, or customer declined.
+- "intake": no real conversation / empty.`;
+  const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "google/gemini-2.5-flash",
+      messages: [
+        { role: "system", content: sys },
+        { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nChat:\n${transcript}` },
+      ],
+      tools: [{
+        type: "function",
+        function: {
+          name: "set_lead_status",
+          description: "Classify the lead",
+          parameters: {
+            type: "object",
+            properties: {
+              status: { type: "string", enum: ["ordered", "potential", "not_potential", "intake"] },
+              reason: { type: "string" },
+            },
+            required: ["status", "reason"],
+            additionalProperties: false,
+          },
+        },
+      }],
+      tool_choice: { type: "function", function: { name: "set_lead_status" } },
+    }),
+  });
+  if (!resp.ok) {
+    const t = await resp.text();
+    throw new Error(`AI ${resp.status}: ${t}`);
+  }
+  const j: any = await resp.json();
+  const args = j.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+  if (!args) throw new Error("no tool call");
+  return JSON.parse(args);
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const auth = req.headers.get("Authorization") ?? "";
+    if (!auth) return json({ error: "unauthorized" }, 401);
+    const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
+    const { data: u } = await userClient.auth.getUser();
+    if (!u?.user) return json({ error: "unauthorized" }, 401);
+    const sb = createClient(SUPABASE_URL, SERVICE);
+    const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+
+    const body = await req.json().catch(() => ({}));
+    const customerIds: string[] | undefined = body.customer_ids;
+    const limit: number = Math.min(body.limit ?? 25, 100);
+    const onlyIntake: boolean = body.only_intake ?? !customerIds;
+
+    let q = sb.from("customers").select("id, fb_psid, name, platform, lead_status").order("last_interaction", { ascending: false });
+    if (customerIds?.length) q = q.in("id", customerIds);
+    else {
+      if (onlyIntake) q = q.eq("lead_status", "intake");
+      q = q.limit(limit);
+    }
+    const { data: cust, error } = await q;
+    if (error) return json({ error: error.message }, 500);
+
+    const token = await getPageToken(sb);
+    const pageId = await getPageId(sb);
+    if (!token || !pageId) return json({ error: "FB Page not configured" }, 400);
+
+    const out = { processed: 0, ordered: 0, potential: 0, not_potential: 0, intake: 0, errors: [] as string[] };
+    for (const c of cust ?? []) {
+      try {
+        const msgs = await fetchMessagesForPsid(pageId, token, c.fb_psid, c.platform);
+        const r = await classifyWithAI(c.name, msgs);
+        await sb.from("customers").update({ lead_status: r.status, notes: r.reason }).eq("id", c.id);
+        (out as any)[r.status] = ((out as any)[r.status] ?? 0) + 1;
+        out.processed++;
+      } catch (e) {
+        out.errors.push(`${c.fb_psid}: ${(e as Error).message}`);
+      }
+    }
+    return json({ ok: true, ...out });
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+});
