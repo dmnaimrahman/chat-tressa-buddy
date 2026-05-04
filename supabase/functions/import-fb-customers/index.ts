@@ -67,10 +67,10 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const auth = req.headers.get("Authorization") ?? "";
-    const token = auth.replace(/^Bearer\s+/i, "");
+    const bearer = auth.replace(/^Bearer\s+/i, "");
 
     // Allow either: (a) service-role key (cron) OR (b) authenticated admin user
-    const isServiceRole = token && token === SERVICE;
+    const isServiceRole = bearer && bearer === SERVICE;
     if (!isServiceRole) {
       if (!auth) return json({ error: "unauthorized" }, 401);
       const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
