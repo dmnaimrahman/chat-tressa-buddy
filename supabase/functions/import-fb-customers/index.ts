@@ -1,0 +1,130 @@
+// Admin-only: imports real customers from Meta Business Suite (FB Page conversations).
+// Uses Graph API: GET /{page-id}/conversations?fields=participants,updated_time
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { decryptSecret } from "../_shared/fb-crypto.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
+const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+function json(b: unknown, status = 200) {
+  return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+
+async function getPageToken(sb: ReturnType<typeof createClient>): Promise<string | null> {
+  const { data } = await sb.from("app_config").select("fb_page_token_enc").limit(1).maybeSingle();
+  if (data?.fb_page_token_enc) {
+    try { return await decryptSecret(data.fb_page_token_enc); } catch { /* fallthrough */ }
+  }
+  return Deno.env.get("FB_PAGE_TOKEN") ?? null;
+}
+
+async function getPageId(sb: ReturnType<typeof createClient>): Promise<string | null> {
+  const { data } = await sb.from("app_config").select("fb_page_id").limit(1).maybeSingle();
+  return data?.fb_page_id || Deno.env.get("FB_PAGE_ID") || null;
+}
+
+async function fetchAllConversations(pageId: string, token: string, platform: "facebook" | "instagram") {
+  const out: any[] = [];
+  const base = "https://graph.facebook.com/v19.0";
+  // For instagram, conversations endpoint accepts ?platform=instagram on the same page
+  const url = new URL(`${base}/${pageId}/conversations`);
+  url.searchParams.set("fields", "participants,updated_time,message_count");
+  url.searchParams.set("limit", "100");
+  if (platform === "instagram") url.searchParams.set("platform", "instagram");
+  url.searchParams.set("access_token", token);
+
+  let next: string | null = url.toString();
+  let safety = 0;
+  while (next && safety < 50) {
+    const resp = await fetch(next);
+    const j: any = await resp.json();
+    if (!resp.ok) throw new Error(`Graph error (${platform}) [${resp.status}]: ${JSON.stringify(j)}`);
+    for (const conv of j.data ?? []) {
+      const parts = conv.participants?.data ?? [];
+      // The page itself is a participant; pick the other party
+      const customer = parts.find((p: any) => p.id !== pageId) ?? parts[0];
+      if (!customer?.id) continue;
+      out.push({
+        psid: customer.id,
+        name: customer.name ?? null,
+        updated_time: conv.updated_time,
+        platform,
+      });
+    }
+    next = j.paging?.next ?? null;
+    safety++;
+  }
+  return out;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const auth = req.headers.get("Authorization");
+    if (!auth) return json({ error: "unauthorized" }, 401);
+
+    const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
+    const { data: u } = await userClient.auth.getUser();
+    if (!u?.user) return json({ error: "unauthorized" }, 401);
+
+    const sb = createClient(SUPABASE_URL, SERVICE);
+    const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+    if (!isAdmin) return json({ error: "forbidden" }, 403);
+
+    const token = await getPageToken(sb);
+    const pageId = await getPageId(sb);
+    if (!token) return json({ error: "Facebook Page Access Token not configured. Set it in Settings." }, 400);
+    if (!pageId) return json({ error: "Facebook Page ID not configured. Set it in Settings." }, 400);
+
+    const results = { facebook: 0, instagram: 0, inserted: 0, updated: 0, errors: [] as string[] };
+
+    let convos: any[] = [];
+    try {
+      const fb = await fetchAllConversations(pageId, token, "facebook");
+      results.facebook = fb.length;
+      convos.push(...fb);
+    } catch (e) { results.errors.push((e as Error).message); }
+
+    try {
+      const ig = await fetchAllConversations(pageId, token, "instagram");
+      results.instagram = ig.length;
+      convos.push(...ig);
+    } catch (e) {
+      // Instagram is optional — only error if message hints at real failure
+      const m = (e as Error).message;
+      if (!m.includes("Instagram") && !m.includes("100")) results.errors.push(m);
+    }
+
+    // Upsert customers by fb_psid
+    for (const c of convos) {
+      const { data: existing } = await sb.from("customers").select("id").eq("fb_psid", c.psid).maybeSingle();
+      if (existing) {
+        await sb.from("customers").update({
+          name: c.name,
+          platform: c.platform,
+          last_interaction: c.updated_time,
+        }).eq("id", existing.id);
+        results.updated++;
+      } else {
+        await sb.from("customers").insert({
+          fb_psid: c.psid,
+          name: c.name,
+          platform: c.platform,
+          first_interaction: c.updated_time,
+          last_interaction: c.updated_time,
+        });
+        results.inserted++;
+      }
+    }
+
+    return json({ ok: true, ...results });
+  } catch (e) {
+    return json({ error: (e as Error).message }, 500);
+  }
+});
