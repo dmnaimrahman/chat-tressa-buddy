@@ -281,7 +281,12 @@ export default function Customers() {
                         <td className="p-3" onClick={(e) => e.stopPropagation()}>
                           <Checkbox checked={!!selected[r.id]} onCheckedChange={(v) => setSelected({ ...selected, [r.id]: !!v })} />
                         </td>
-                        <td className="p-3 font-medium">{r.name ?? <span className="text-muted-foreground">Unknown User</span>}</td>
+                        <td className="p-3 font-medium">
+                          <div className="flex items-center gap-2">
+                            <span className={`h-2 w-2 rounded-full ${r.platform === "instagram" ? "bg-pink-500" : "bg-blue-500"}`} title={r.platform} />
+                            {r.name ?? <span className="text-muted-foreground">Unknown User</span>}
+                          </div>
+                        </td>
                         <td className="p-3 font-mono text-xs text-muted-foreground">{maskPsid(r.fb_psid)}</td>
                         <td className="p-3"><Badge variant="outline" className={LEAD_COLORS[r.lead_status as LeadStatus]}>{LEAD_LABELS[r.lead_status as LeadStatus]}</Badge></td>
                         <td className="p-3 text-muted-foreground">{relTime(r.last_interaction)}</td>
