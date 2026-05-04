@@ -69,8 +69,9 @@ Deno.serve(async (req) => {
     const auth = req.headers.get("Authorization") ?? "";
     const bearer = auth.replace(/^Bearer\s+/i, "");
 
-    // Allow either: (a) service-role key (cron) OR (b) authenticated admin user
-    const isServiceRole = bearer && bearer === SERVICE;
+    // Allow either: (a) service-role key OR matching CRON_SECRET (cron) OR (b) authenticated admin user
+    const cronSecret = Deno.env.get("CRON_SECRET");
+    const isServiceRole = bearer && (bearer === SERVICE || (cronSecret && bearer === cronSecret));
     if (!isServiceRole) {
       if (!auth) return json({ error: "unauthorized" }, 401);
       const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
