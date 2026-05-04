@@ -69,6 +69,7 @@ export default function Customers() {
     if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
     if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
     if (otnFilter === "no") q = q.eq("opted_in_otn", false);
+    if (platformFilter !== "all") q = q.eq("platform", platformFilter);
     return q;
   }
 
@@ -95,7 +96,7 @@ export default function Customers() {
   }
 
   useEffect(() => { loadCounts(); }, []);
-  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter]);
+  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter, platformFilter, pageSize]);
 
   const matchedCount = total;
 
@@ -284,7 +285,7 @@ export default function Customers() {
                   })}
                 </tbody>
               </table>
-              <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} />
+              <PageNav page={page} pageSize={pageSize} total={total} onChange={loadPage} onPageSizeChange={setPageSize} pageSizeOptions={[12, 25, 50]} />
             </CardContent>
           </Card>
         </div>
