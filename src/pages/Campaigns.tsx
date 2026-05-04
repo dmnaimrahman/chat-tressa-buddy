@@ -16,10 +16,12 @@ import { STATUS_COLORS, fmtDhaka } from "@/lib/msgflow";
 import { toast } from "sonner";
 import { Plus, Pause, Play, Copy, Trash2, Search, ArrowUp, ArrowDown } from "lucide-react";
 import CampaignBuilder from "@/components/CampaignBuilder";
+import PageNav from "@/components/PageNav";
 
 type SortKey = "name" | "scheduled_at" | "created_at";
 type SortDir = "asc" | "desc";
 const STATUSES = ["all", "draft", "scheduled", "running", "paused", "completed", "failed"] as const;
+const PAGE_SIZE = 15;
 
 export default function Campaigns() {
   const [rows, setRows] = useState<any[] | null>(null);
