@@ -85,7 +85,8 @@ export default function AppLayout() {
       </aside>
 
       <main className="flex-1 min-w-0 pt-12 md:pt-0">
-        <div className="hidden md:flex justify-end px-4 pt-3">
+        <div className="hidden md:flex justify-end items-center gap-1 px-4 pt-3">
+          <ThemeToggle />
           <NotificationBell />
         </div>
         <Outlet />
