@@ -1,0 +1,132 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { STATUS_COLORS, fmtDhaka } from "@/lib/msgflow";
+import { toast } from "sonner";
+import { Plus, Pause, Play, Copy, Trash2 } from "lucide-react";
+import CampaignBuilder from "@/components/CampaignBuilder";
+
+export default function Campaigns() {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [open, setOpen] = useState(false);
+
+  async function load() {
+    const { data, error } = await supabase.from("campaigns").select("*").order("created_at", { ascending: false });
+    if (error) toast.error(error.message);
+    setRows(data ?? []);
+  }
+  useEffect(() => {
+    load();
+    const ch = supabase.channel("campaigns-list").on("postgres_changes", { event: "*", schema: "public", table: "campaigns" }, load).subscribe();
+    return () => { supabase.removeChannel(ch); };
+  }, []);
+
+  async function pauseResume(c: any) {
+    const next = c.status === "running" ? "paused" : "running";
+    await supabase.from("campaigns").update({ status: next }).eq("id", c.id);
+    toast.success(next === "running" ? "Resumed" : "Paused");
+  }
+  async function duplicate(c: any) {
+    const { data, error } = await supabase.from("campaigns").insert({
+      name: `${c.name} (copy)`, message_text: c.message_text, msg_type: c.msg_type,
+      segment_config: c.segment_config, batch_size: c.batch_size,
+      batch_interval_minutes: c.batch_interval_minutes, delay_ms: c.delay_ms, status: "draft",
+    }).select().single();
+    if (error) return toast.error(error.message);
+    toast.success("Duplicated as draft");
+  }
+  async function del(id: string) {
+    await supabase.from("campaigns").delete().eq("id", id);
+    toast.success("Deleted");
+  }
+
+  return (
+    <div className="p-4 md:p-8 max-w-[1400px] mx-auto space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold">Campaigns</h1>
+          <p className="text-sm text-muted-foreground">Plan, schedule, and send batch Messenger campaigns.</p>
+        </div>
+        <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4 mr-1.5" /> New Campaign</Button>
+      </div>
+
+      <Card>
+        <CardContent className="p-0 overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/60 text-xs uppercase text-muted-foreground sticky top-0">
+              <tr>
+                <th className="text-left p-3">Name</th>
+                <th className="text-left p-3">Status</th>
+                <th className="text-left p-3">Type</th>
+                <th className="text-left p-3">Recipients</th>
+                <th className="text-left p-3 w-56">Progress</th>
+                <th className="text-left p-3">Scheduled</th>
+                <th className="text-right p-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows === null ? (
+                Array.from({ length: 4 }).map((_, i) => <tr key={i} className="border-t"><td colSpan={7} className="p-3"><Skeleton className="h-6 w-full" /></td></tr>)
+              ) : rows.length === 0 ? (
+                <tr><td colSpan={7} className="p-12 text-center text-muted-foreground">
+                  <div className="text-base font-medium mb-2">No campaigns yet</div>
+                  <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4 mr-1.5" /> Create your first campaign</Button>
+                </td></tr>
+              ) : rows.map((c) => (
+                <tr key={c.id} className="border-t hover:bg-muted/30">
+                  <td className="p-3"><Link to={`/campaigns/${c.id}`} className="font-medium hover:underline">{c.name}</Link></td>
+                  <td className="p-3"><Badge variant="outline" className={STATUS_COLORS[c.status]}>{c.status}</Badge></td>
+                  <td className="p-3 text-xs">{c.msg_type}</td>
+                  <td className="p-3">{c.total_recipients}</td>
+                  <td className="p-3">
+                    <div className="flex items-center gap-2">
+                      <Progress value={c.total_recipients ? (c.sent_count / c.total_recipients) * 100 : 0} className="h-2" />
+                      <span className="text-xs text-muted-foreground whitespace-nowrap">{c.sent_count}/{c.total_recipients}</span>
+                    </div>
+                  </td>
+                  <td className="p-3 text-muted-foreground text-xs">{c.scheduled_at ? fmtDhaka(c.scheduled_at, "dd MMM, hh:mm a") : "—"}</td>
+                  <td className="p-3 text-right">
+                    <div className="inline-flex gap-1">
+                      {(c.status === "running" || c.status === "paused") && (
+                        <Button size="icon" variant="ghost" onClick={() => pauseResume(c)}>
+                          {c.status === "running" ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                        </Button>
+                      )}
+                      <Button size="icon" variant="ghost" onClick={() => duplicate(c)}><Copy className="h-4 w-4" /></Button>
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button size="icon" variant="ghost"><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>Delete this campaign?</AlertDialogTitle>
+                            <AlertDialogDescription>This will permanently remove the campaign and its recipient records.</AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>Cancel</AlertDialogCancel>
+                            <AlertDialogAction onClick={() => del(c.id)} className="bg-destructive text-destructive-foreground">Delete</AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+
+      <CampaignBuilder open={open} onOpenChange={setOpen} onCreated={load} />
+    </div>
+  );
+}
