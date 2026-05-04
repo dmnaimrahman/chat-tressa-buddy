@@ -109,13 +109,19 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const auth = req.headers.get("Authorization") ?? "";
-    if (!auth) return json({ error: "unauthorized" }, 401);
-    const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
-    const { data: u } = await userClient.auth.getUser();
-    if (!u?.user) return json({ error: "unauthorized" }, 401);
+    const bearer = auth.replace(/^Bearer\s+/i, "");
+    const cronSecret = Deno.env.get("CRON_SECRET");
+    const isServiceRole = bearer && (bearer === SERVICE || (cronSecret && bearer === cronSecret));
+    if (!isServiceRole) {
+      if (!auth) return json({ error: "unauthorized" }, 401);
+      const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
+      const { data: u } = await userClient.auth.getUser();
+      if (!u?.user) return json({ error: "unauthorized" }, 401);
+      const sbCheck = createClient(SUPABASE_URL, SERVICE);
+      const { data: isAdmin } = await sbCheck.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+      if (!isAdmin) return json({ error: "forbidden" }, 403);
+    }
     const sb = createClient(SUPABASE_URL, SERVICE);
-    const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
-    if (!isAdmin) return json({ error: "forbidden" }, 403);
 
     const body = await req.json().catch(() => ({}));
     const customerIds: string[] | undefined = body.customer_ids;

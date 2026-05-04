@@ -96,16 +96,25 @@ Deno.serve(async (req) => {
       const fb = await fetchAllConversations(pageId, token, "facebook");
       results.facebook = fb.length;
       convos.push(...fb);
-    } catch (e) { results.errors.push((e as Error).message); }
+    } catch (e) { results.errors.push(`facebook: ${(e as Error).message}`); }
 
+    // Try IG via the connected IG Business account on the Page
+    let igUserId: string | null = null;
     try {
-      const ig = await fetchAllConversations(pageId, token, "instagram");
-      results.instagram = ig.length;
-      convos.push(...ig);
-    } catch (e) {
-      // Instagram is optional — only error if message hints at real failure
-      const m = (e as Error).message;
-      if (!m.includes("Instagram") && !m.includes("100")) results.errors.push(m);
+      const r = await fetch(`https://graph.facebook.com/v19.0/${pageId}?fields=instagram_business_account,connected_instagram_account&access_token=${encodeURIComponent(token)}`);
+      const j: any = await r.json();
+      igUserId = j?.instagram_business_account?.id || j?.connected_instagram_account?.id || null;
+      if (!igUserId) results.errors.push("instagram: no IG Business account linked to this Page");
+    } catch (e) { results.errors.push(`instagram link: ${(e as Error).message}`); }
+
+    if (igUserId) {
+      try {
+        const ig = await fetchAllConversations(igUserId, token, "instagram");
+        results.instagram = ig.length;
+        convos.push(...ig);
+      } catch (e) {
+        results.errors.push(`instagram: ${(e as Error).message}`);
+      }
     }
 
     // Dedupe by psid (keep latest updated_time)

@@ -89,7 +89,14 @@ export default function Customers() {
     q = q.order("last_interaction", { ascending: false }).range(from, to);
     const { data, error, count } = await q;
     if (error) toast.error(error.message);
-    setRows(data ?? []);
+    const priority: Record<string, number> = { ordered: 0, potential: 1, booked: 2, qualified: 3, converted: 4, intake: 5, not_potential: 6, inactive: 7 };
+    const sorted = (data ?? []).slice().sort((a: any, b: any) => {
+      const pa = priority[a.lead_status] ?? 99;
+      const pb = priority[b.lead_status] ?? 99;
+      if (pa !== pb) return pa - pb;
+      return new Date(b.last_interaction || 0).getTime() - new Date(a.last_interaction || 0).getTime();
+    });
+    setRows(sorted);
     setTotal(count ?? 0);
     setPage(p);
     setLoading(false);
