@@ -30,7 +30,7 @@ export default function AppLayout() {
   return (
     <div className="min-h-screen flex w-full bg-background">
       {/* Mobile top bar */}
-      <div className="md:hidden fixed top-0 inset-x-0 z-30 h-12 bg-sidebar text-sidebar-foreground flex items-center justify-between px-4 border-b border-sidebar-border">
+      <div className="md:hidden fixed top-0 inset-x-0 z-30 h-12 bg-sidebar text-sidebar-foreground flex items-center justify-between px-3 border-b border-sidebar-border">
         <div className="flex items-center gap-2 font-semibold"><MessageSquareDot className="h-5 w-5 text-primary" /> MsgFlow</div>
         <div className="flex items-center gap-1">
           <ThemeToggle />
@@ -39,12 +39,17 @@ export default function AppLayout() {
         </div>
       </div>
 
-      <aside className={`${open ? "block" : "hidden"} md:block fixed md:static inset-y-0 left-0 z-20 w-60 bg-sidebar text-sidebar-foreground flex-col mt-12 md:mt-0`}>
-        <div className="hidden md:flex h-16 items-center gap-2 px-5 font-semibold text-lg border-b border-sidebar-border">
+      {/* Mobile overlay */}
+      {open && (
+        <div className="md:hidden fixed inset-0 z-10 bg-black/40 mt-12" onClick={() => setOpen(false)} />
+      )}
+
+      <aside className={`${open ? "block" : "hidden"} md:flex fixed md:sticky md:top-0 left-0 z-20 w-64 md:w-60 h-[calc(100vh-3rem)] md:h-screen bg-sidebar text-sidebar-foreground flex-col mt-12 md:mt-0`}>
+        <div className="hidden md:flex h-16 items-center gap-2 px-5 font-semibold text-lg">
           <MessageSquareDot className="h-6 w-6 text-primary" />
           MsgFlow
         </div>
-        <nav className="flex flex-col gap-1 p-3 pb-24">
+        <nav className="flex-1 flex flex-col gap-1 p-3 overflow-y-auto">
           {items.map((it) => (
             <NavLink
               key={it.to}
@@ -65,18 +70,20 @@ export default function AppLayout() {
           ))}
         </nav>
 
-        <div className="p-3 border-t border-sidebar-border absolute bottom-0 inset-x-0">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="h-8 w-8 rounded-full bg-primary text-primary-foreground grid place-items-center text-sm font-semibold">{initial}</div>
-              <div className="text-xs text-sidebar-foreground/70 truncate">{session?.user?.email}</div>
+        <div className="p-3">
+          <div className="flex items-center gap-2 px-2 py-2 rounded-lg hover:bg-sidebar-accent/60 transition-colors">
+            <div className="h-9 w-9 shrink-0 rounded-full bg-primary text-primary-foreground grid place-items-center text-sm font-semibold">{initial}</div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-medium text-sidebar-foreground truncate">Admin</div>
+              <div className="text-[11px] text-sidebar-foreground/60 truncate">{session?.user?.email}</div>
             </div>
             <Button
               size="icon"
               variant="ghost"
-              className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              className="h-8 w-8 shrink-0 text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
               onClick={async () => { await supabase.auth.signOut(); nav("/auth"); }}
               aria-label="Sign out"
+              title="Sign out"
             >
               <LogOut className="h-4 w-4" />
             </Button>
