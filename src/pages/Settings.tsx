@@ -127,17 +127,51 @@ export default function Settings() {
                 <div className="space-y-1.5">
                   <Label>Webhook Verify Token</Label>
                   <Input value={cfg.webhook_verify_token ?? ""} onChange={(e) => setCfg({ ...cfg, webhook_verify_token: e.target.value })} placeholder="Random string" />
+              </div>
+              <div className="sm:col-span-2 space-y-3 p-3 border rounded-lg bg-muted/30">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <div className="font-medium text-sm">Encrypted Facebook Secrets</div>
+                    <div className="text-xs text-muted-foreground">
+                      Stored AES-GCM encrypted. Values are never sent back to the browser.
+                    </div>
+                  </div>
+                  {secretStatus?.updated_at && (
+                    <Badge variant="secondary" className="text-xs">
+                      Updated {fmtDhaka(secretStatus.updated_at, "dd MMM, hh:mm a")}
+                    </Badge>
+                  )}
                 </div>
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label>Facebook Page Access Token</Label>
-                  <Input type="password" autoComplete="off" value={cfg.fb_page_token ?? ""} onChange={(e) => setCfg({ ...cfg, fb_page_token: e.target.value })} placeholder="EAAG... (long-lived page token)" />
-                  <p className="text-xs text-muted-foreground">Meta Developer Console → Your App → Messenger → Page access token</p>
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Page Access Token</Label>
+                    <div className="text-xs text-muted-foreground">
+                      {secretStatus?.page_token
+                        ? <>Set · ends in <span className="font-mono">…{secretStatus.page_token.last4}</span></>
+                        : <span className="text-amber-600">Not set</span>}
+                    </div>
+                    <Input type="password" autoComplete="off" value={pageTokenInput}
+                      onChange={(e) => setPageTokenInput(e.target.value)}
+                      placeholder="EAAG… (paste to replace)" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">App Secret</Label>
+                    <div className="text-xs text-muted-foreground">
+                      {secretStatus?.app_secret
+                        ? <>Set · ends in <span className="font-mono">…{secretStatus.app_secret.last4}</span></>
+                        : <span className="text-amber-600">Not set</span>}
+                    </div>
+                    <Input type="password" autoComplete="off" value={appSecretInput}
+                      onChange={(e) => setAppSecretInput(e.target.value)}
+                      placeholder="App secret (paste to replace)" />
+                  </div>
                 </div>
-                <div className="space-y-1.5 sm:col-span-2">
-                  <Label>Facebook App Secret</Label>
-                  <Input type="password" autoComplete="off" value={cfg.fb_app_secret ?? ""} onChange={(e) => setCfg({ ...cfg, fb_app_secret: e.target.value })} placeholder="App secret from Meta Developer Console" />
-                  <p className="text-xs text-muted-foreground">Used to verify incoming webhook signatures.</p>
+                <div className="flex justify-end">
+                  <Button size="sm" variant="secondary" onClick={saveSecrets} disabled={busy}>
+                    {busy ? "Encrypting…" : "Encrypt & save secrets"}
+                  </Button>
                 </div>
+              </div>
               </div>
               <label className="flex items-center justify-between p-3 border rounded-lg">
                 <div>
