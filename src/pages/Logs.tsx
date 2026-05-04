@@ -9,8 +9,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { downloadCsv, fmtDhaka, maskPsid } from "@/lib/msgflow";
 import { Download, FileText, Search } from "lucide-react";
+import PageNav from "@/components/PageNav";
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 25;
 
 export default function Logs() {
   const [rows, setRows] = useState<any[]>([]);
