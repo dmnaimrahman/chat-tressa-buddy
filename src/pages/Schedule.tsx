@@ -61,7 +61,7 @@ export default function Schedule() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2">
-                  {list.map((c) => (
+                  {(list as any[]).map((c: any) => (
                     <Link key={c.id} to={`/campaigns/${c.id}`} className="flex items-center justify-between p-3 border rounded-lg hover:bg-muted/30">
                       <div className="min-w-0">
                         <div className="font-medium truncate">{c.name}</div>
