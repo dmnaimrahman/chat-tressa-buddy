@@ -38,6 +38,8 @@ export default function Settings() {
     const payload = {
       fb_page_id: cfg.fb_page_id || null,
       webhook_verify_token: cfg.webhook_verify_token || null,
+      fb_page_token: cfg.fb_page_token || null,
+      fb_app_secret: cfg.fb_app_secret || null,
       sandbox_mode: !!cfg.sandbox_mode,
       updated_at: new Date().toISOString(),
     };
