@@ -44,13 +44,13 @@ function rangeStart(v: string) {
   }
 }
 
-const PAGE_SIZE = 25;
-
 export default function Customers() {
   const [statuses, setStatuses] = useState<LeadStatus[]>([]);
   const [time, setTime] = useState("all");
   const [windowFilter, setWindowFilter] = useState<"all" | "active" | "expired">("all");
   const [otnFilter, setOtnFilter] = useState<"all" | "yes" | "no">("all");
+  const [platformFilter, setPlatformFilter] = useState<"all" | "facebook" | "instagram">("all");
+  const [pageSize, setPageSize] = useState(25);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
