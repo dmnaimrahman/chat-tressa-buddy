@@ -55,7 +55,7 @@ export default function NotificationBell() {
   useEffect(() => {
     load();
     const ch = supabase
-      .channel("notifs")
+      .channel(`notifs-${Math.random().toString(36).slice(2)}`)
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "campaigns" }, load)
       .subscribe();
     return () => { supabase.removeChannel(ch); };
