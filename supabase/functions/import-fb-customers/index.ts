@@ -127,6 +127,9 @@ Deno.serve(async (req) => {
     const newOnes = unique.filter((c) => !existingSet.has(c.psid));
     const existingOnes = unique.filter((c) => existingSet.has(c.psid));
 
+    // FB Messenger 24h policy: window expires 24h after last interaction
+    const win = (iso: string) => new Date(new Date(iso).getTime() + 24 * 3600 * 1000).toISOString();
+
     // Insert new in chunks
     const CHUNK = 500;
     for (let i = 0; i < newOnes.length; i += CHUNK) {
@@ -136,6 +139,7 @@ Deno.serve(async (req) => {
         platform: c.platform,
         first_interaction: c.updated_time,
         last_interaction: c.updated_time,
+        window_expires_at: win(c.updated_time),
       }));
       const { error } = await sb.from("customers").insert(chunk);
       if (error) results.errors.push(`insert: ${error.message}`);
@@ -147,6 +151,7 @@ Deno.serve(async (req) => {
           name: c.name,
           platform: c.platform,
           last_interaction: c.updated_time,
+          window_expires_at: win(c.updated_time),
         }).eq("fb_psid", c.psid),
       ),
     );
