@@ -19,6 +19,7 @@ import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsi
 import { toast } from "sonner";
 import { Upload, Download, Filter, X } from "lucide-react";
 import Papa from "papaparse";
+import PageNav from "@/components/PageNav";
 
 const TIME_RANGES = [
   { v: "all", l: "All time" },
