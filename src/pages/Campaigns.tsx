@@ -30,6 +30,9 @@ export default function Campaigns() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [sortKey, setSortKey] = useState<SortKey>("created_at");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [page, setPage] = useState(0);
+
+  useEffect(() => { setPage(0); }, [search, statusFilter, sortKey, sortDir]);
 
   const filtered = useMemo(() => {
     if (!rows) return null;
