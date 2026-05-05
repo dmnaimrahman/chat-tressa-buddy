@@ -17,7 +17,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X, RefreshCw, Sparkles } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, History } from "lucide-react";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
 
@@ -29,6 +30,7 @@ const TIME_RANGES = [
   { v: "1m", l: "Last 30 days" },
   { v: "2m", l: "Last 2 months" },
   { v: "3m", l: "Last 3 months" },
+  { v: "custom", l: "Custom range" },
 ];
 
 function rangeStart(v: string) {
