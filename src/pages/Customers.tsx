@@ -235,14 +235,15 @@ export default function Customers() {
     if (title.length > 65) return toast.error("Title must be 65 characters or fewer");
     setOtnReqSubmitting(true);
     try {
-      const ids = await getEffectiveIds();
+      let ids = await getEffectiveIds();
       if (!ids.length) { toast.error("No recipients"); return; }
+      if (otnReqTestMode) ids = ids.slice(0, 3);
       const t = toast.loading(`Creating OTN request campaign for ${ids.length}…`);
       const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-        name: `OTN Request ${new Date().toISOString().slice(0,16)}`,
+        name: `${otnReqTestMode ? "[TEST] " : ""}OTN Request ${new Date().toISOString().slice(0,16)}`,
         message_text: title,
         msg_type: "otn_request",
-        status: "scheduled",
+        status: "running",
         scheduled_at: new Date().toISOString(),
         total_recipients: ids.length,
       }).select().single();
@@ -251,9 +252,10 @@ export default function Customers() {
       for (let i = 0; i < recRows.length; i += 500) {
         await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
       }
+      supabase.functions.invoke("campaign-runner").catch(() => {});
       toast.dismiss(t);
-      toast.success(`Queued OTN request for ${ids.length} customers`);
-      setOtnReqOpen(false);
+      toast.success(`${otnReqTestMode ? "TEST: " : ""}Sending OTN request to ${ids.length} now…`);
+      setOtnReqOpen(false); setOtnReqTestMode(false);
       setSelected({}); setAllFilteredSelected(false);
     } finally {
       setOtnReqSubmitting(false);
