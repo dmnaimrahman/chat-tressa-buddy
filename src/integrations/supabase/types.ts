@@ -163,11 +163,15 @@ export type Database = {
       }
       customers: {
         Row: {
+          ai_reason: string | null
           created_at: string
           fb_psid: string
           first_interaction: string | null
           id: string
+          last_analyzed_at: string | null
+          last_campaign_id: string | null
           last_interaction: string | null
+          last_message_sent_at: string | null
           lead_status: string
           name: string | null
           notes: string | null
@@ -178,11 +182,15 @@ export type Database = {
           window_expires_at: string | null
         }
         Insert: {
+          ai_reason?: string | null
           created_at?: string
           fb_psid: string
           first_interaction?: string | null
           id?: string
+          last_analyzed_at?: string | null
+          last_campaign_id?: string | null
           last_interaction?: string | null
+          last_message_sent_at?: string | null
           lead_status?: string
           name?: string | null
           notes?: string | null
@@ -193,11 +201,15 @@ export type Database = {
           window_expires_at?: string | null
         }
         Update: {
+          ai_reason?: string | null
           created_at?: string
           fb_psid?: string
           first_interaction?: string | null
           id?: string
+          last_analyzed_at?: string | null
+          last_campaign_id?: string | null
           last_interaction?: string | null
+          last_message_sent_at?: string | null
           lead_status?: string
           name?: string | null
           notes?: string | null
@@ -206,6 +218,36 @@ export type Database = {
           platform?: string
           tags?: string[]
           window_expires_at?: string | null
+        }
+        Relationships: []
+      }
+      lead_status_history: {
+        Row: {
+          created_at: string
+          customer_id: string
+          from_status: string | null
+          id: string
+          reason: string | null
+          source: string
+          to_status: string
+        }
+        Insert: {
+          created_at?: string
+          customer_id: string
+          from_status?: string | null
+          id?: string
+          reason?: string | null
+          source?: string
+          to_status: string
+        }
+        Update: {
+          created_at?: string
+          customer_id?: string
+          from_status?: string | null
+          id?: string
+          reason?: string | null
+          source?: string
+          to_status?: string
         }
         Relationships: []
       }
