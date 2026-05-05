@@ -707,11 +707,15 @@ export default function Customers() {
               <Checkbox checked={expiredAck} onCheckedChange={(v) => setExpiredAck(!!v)} className="mt-0.5" />
               <span>I confirm this message complies with Meta's policy for the selected channel and is not promotional spam.</span>
             </label>
+            <label className="flex items-start gap-2 text-xs cursor-pointer rounded-md border bg-muted/30 p-2">
+              <Checkbox checked={expiredTestMode} onCheckedChange={(v) => setExpiredTestMode(!!v)} className="mt-0.5" />
+              <span><b>Test send</b> — only send to the first 3 recipients to verify before the full campaign.</span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setExpiredOpen(false)}>Cancel</Button>
             <Button onClick={confirmSendExpired} disabled={expiredSubmitting || !expiredAck || expiredEligible === 0}>
-              {expiredSubmitting ? "Queuing…" : `Send to ${expiredEligible ?? "…"} customers`}
+              {expiredSubmitting ? "Sending…" : expiredTestMode ? "Send Test (3)" : `Send to ${expiredEligible ?? "…"} customers`}
             </Button>
           </DialogFooter>
         </DialogContent>
