@@ -1,0 +1,1 @@
+UPDATE public.app_config SET sandbox_mode = false, updated_at = now();
