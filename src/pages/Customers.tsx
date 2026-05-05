@@ -249,8 +249,69 @@ export default function Customers() {
     }
   }
 
+  async function openExpiredDialog() {
+    setExpiredEligible(null);
+    setExpiredAck(false);
+    setExpiredText("");
+    setExpiredOpen(true);
+    const ids = await getEffectiveIds();
+    if (!ids.length) { setExpiredEligible(0); return; }
+    // Eligibility depends on policy. For now, count by selected ids; runner enforces gates.
+    // For OTN: must have opted_in_otn + otn_token. For tags: any (Meta enforces).
+    const nowIso = new Date().toISOString();
+    let eligible = 0;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      let q = supabase.from("customers").select("*", { count: "exact", head: true }).in("id", chunk);
+      if (expiredPolicy === "otn") {
+        q = q.eq("opted_in_otn", true).not("otn_token", "is", null);
+      } else {
+        // Message tags: target only customers whose 24h window is EXPIRED (no need to spend tag on active)
+        q = q.or(`window_expires_at.lte.${nowIso},window_expires_at.is.null`);
+      }
+      const { count } = await q;
+      eligible += count ?? 0;
+    }
+    setExpiredEligible(eligible);
+  }
 
-  function exportSelected() {
+  async function confirmSendExpired() {
+    if (!expiredAck) return toast.error("Please acknowledge the policy guidelines");
+    const text = expiredText.trim();
+    if (!text) return toast.error("Message required");
+    if (expiredPolicy !== "otn" && text.length > 1000) return toast.error("Keep message under 1000 chars");
+    setExpiredSubmitting(true);
+    try {
+      const ids = await getEffectiveIds();
+      if (!ids.length) { toast.error("No recipients"); return; }
+      const t = toast.loading(`Creating campaign for ${ids.length}…`);
+      const labelMap: Record<string, string> = {
+        otn: "OTN Send",
+        tag_post_purchase: "Tag: Post-Purchase Update",
+        tag_confirmed_event: "Tag: Confirmed Event Update",
+      };
+      const { data: camp, error: ce } = await supabase.from("campaigns").insert({
+        name: `${labelMap[expiredPolicy]} ${new Date().toISOString().slice(0,16)}`,
+        message_text: text,
+        msg_type: expiredPolicy,
+        status: "scheduled",
+        scheduled_at: new Date().toISOString(),
+        total_recipients: ids.length,
+      }).select().single();
+      if (ce || !camp) { toast.dismiss(t); toast.error(ce?.message ?? "campaign create failed"); return; }
+      const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
+      for (let i = 0; i < recRows.length; i += 500) {
+        await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+      }
+      await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+      toast.dismiss(t);
+      toast.success(`Queued ${ids.length} recipients via ${labelMap[expiredPolicy]}`);
+      setExpiredOpen(false);
+      setSelected({}); setAllFilteredSelected(false);
+    } finally {
+      setExpiredSubmitting(false);
+    }
+  }
     const list = rows.filter((r) => selectedIds.includes(r.id));
     if (!list.length) return toast.error("Select rows first");
     downloadCsv("customers.csv", list.map((c) => ({
