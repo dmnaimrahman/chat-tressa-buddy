@@ -145,6 +145,10 @@ export default function Customers() {
   }
 
   useEffect(() => { loadCounts(); const t = setInterval(loadCounts, 30000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    supabase.from("app_config").select("sandbox_mode").limit(1).maybeSingle()
+      .then(({ data }) => setSandboxOn(!!data?.sandbox_mode));
+  }, []);
   useEffect(() => { loadPage(0); setAllFilteredSelected(false); /* eslint-disable-next-line */ }, [statuses, time, customFrom, customTo, windowFilter, otnFilter, platformFilter, pageSize]);
 
   const matchedCount = total;
