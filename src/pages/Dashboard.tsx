@@ -142,11 +142,15 @@ export default function Dashboard() {
                 </div>
                 <div className="space-y-1.5 text-sm">
                   {breakdown.map((b) => (
-                    <div key={b.key} className="flex items-center gap-2">
+                    <Link
+                      to={`/customers?status=${b.key}`}
+                      key={b.key}
+                      className="flex items-center gap-2 hover:bg-muted/50 rounded-md px-1 py-0.5 transition-colors"
+                    >
                       <span className="h-2.5 w-2.5 rounded-sm" style={{ background: LEAD_HEX[b.key] }} />
                       <span className="flex-1">{b.name}</span>
                       <span className="text-muted-foreground">{b.value}</span>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               </div>
