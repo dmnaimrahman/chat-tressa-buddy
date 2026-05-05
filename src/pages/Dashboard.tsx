@@ -11,7 +11,8 @@ import { Users, Clock, Activity, Send } from "lucide-react";
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts";
 
 const LEAD_HEX: Record<string, string> = {
-  ordered: "#22c55e", potential: "#3b82f6", booked: "#f97316", not_potential: "#ef4444",
+  ordered: "#22c55e", hot_lead: "#f97316", potential: "#3b82f6", info_seeker: "#6366f1",
+  booked: "#f97316", not_interested: "#ef4444", not_potential: "#ef4444",
   intake: "#a855f7", qualified: "#6366f1", converted: "#10b981", inactive: "#9ca3af",
 };
 
@@ -142,11 +143,15 @@ export default function Dashboard() {
                 </div>
                 <div className="space-y-1.5 text-sm">
                   {breakdown.map((b) => (
-                    <div key={b.key} className="flex items-center gap-2">
+                    <Link
+                      to={`/customers?status=${b.key}`}
+                      key={b.key}
+                      className="flex items-center gap-2 hover:bg-muted/50 rounded-md px-1 py-0.5 transition-colors"
+                    >
                       <span className="h-2.5 w-2.5 rounded-sm" style={{ background: LEAD_HEX[b.key] }} />
                       <span className="flex-1">{b.name}</span>
                       <span className="text-muted-foreground">{b.value}</span>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               </div>
