@@ -75,6 +75,13 @@ export default function Customers() {
   const [otnReqTitle, setOtnReqTitle] = useState("Get notified about new offers & updates");
   const [otnReqEligible, setOtnReqEligible] = useState<number | null>(null);
   const [otnReqSubmitting, setOtnReqSubmitting] = useState(false);
+  // Reach-expired (outside 24h) state
+  const [expiredOpen, setExpiredOpen] = useState(false);
+  const [expiredPolicy, setExpiredPolicy] = useState<"otn" | "tag_post_purchase" | "tag_confirmed_event">("otn");
+  const [expiredText, setExpiredText] = useState("");
+  const [expiredAck, setExpiredAck] = useState(false);
+  const [expiredEligible, setExpiredEligible] = useState<number | null>(null);
+  const [expiredSubmitting, setExpiredSubmitting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
