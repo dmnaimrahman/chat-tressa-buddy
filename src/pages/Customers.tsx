@@ -178,7 +178,30 @@ export default function Customers() {
     const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
     for (let i = 0; i < recRows.length; i += 500) {
       await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+  }
+
+  async function sendBulkOtnRequest() {
+    const ids = await getEffectiveIds();
+    if (!ids.length) return toast.error("No recipients");
+    if (!confirm(`Send OTN opt-in request to ${ids.length} customers? Only those with an active 24h window and not already opted-in will receive it.`)) return;
+    const t = toast.loading(`Creating OTN request campaign for ${ids.length}…`);
+    const { data: camp, error: ce } = await supabase.from("campaigns").insert({
+      name: `OTN Request ${new Date().toISOString().slice(0,16)}`,
+      message_text: "Get notified about new offers & updates",
+      msg_type: "otn_request",
+      status: "scheduled",
+      scheduled_at: new Date().toISOString(),
+      total_recipients: ids.length,
+    }).select().single();
+    if (ce || !camp) { toast.dismiss(t); return toast.error(ce?.message ?? "campaign create failed"); }
+    const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
+    for (let i = 0; i < recRows.length; i += 500) {
+      await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
     }
+    toast.dismiss(t);
+    toast.success(`Queued OTN request for ${ids.length} customers`);
+    setSelected({}); setAllFilteredSelected(false);
+  }
     await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
     toast.dismiss(t);
     toast.success(`Queued ${ids.length} recipients`);
