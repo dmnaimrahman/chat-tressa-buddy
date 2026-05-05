@@ -363,6 +363,11 @@ export default function Customers() {
 
   return (
     <div className="p-4 md:p-6 max-w-[1600px] mx-auto">
+      {sandboxOn && (
+        <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          ⚠️ <b>Sandbox mode is ON</b> — sends are simulated and will NOT reach Meta. Disable it in Settings to send real messages.
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h1 className="text-2xl font-semibold">Customers</h1>
