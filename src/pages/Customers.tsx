@@ -71,6 +71,10 @@ export default function Customers() {
   const [bulkMsgOpen, setBulkMsgOpen] = useState(false);
   const [bulkMsgText, setBulkMsgText] = useState("");
   const [bulkCampaignName, setBulkCampaignName] = useState("");
+  const [otnReqOpen, setOtnReqOpen] = useState(false);
+  const [otnReqTitle, setOtnReqTitle] = useState("Get notified about new offers & updates");
+  const [otnReqEligible, setOtnReqEligible] = useState<number | null>(null);
+  const [otnReqSubmitting, setOtnReqSubmitting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
@@ -186,28 +190,58 @@ export default function Customers() {
     setSelected({}); setAllFilteredSelected(false);
   }
 
-  async function sendBulkOtnRequest() {
+  async function openOtnRequestPreview() {
+    setOtnReqEligible(null);
+    setOtnReqOpen(true);
+    // estimate eligible recipients (active 24h window, not already opted-in)
     const ids = await getEffectiveIds();
-    if (!ids.length) return toast.error("No recipients");
-    if (!confirm(`Send OTN opt-in request to ${ids.length} customers? Only those with an active 24h window and not already opted-in will receive it.`)) return;
-    const t = toast.loading(`Creating OTN request campaign for ${ids.length}…`);
-    const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-      name: `OTN Request ${new Date().toISOString().slice(0,16)}`,
-      message_text: "Get notified about new offers & updates",
-      msg_type: "otn_request",
-      status: "scheduled",
-      scheduled_at: new Date().toISOString(),
-      total_recipients: ids.length,
-    }).select().single();
-    if (ce || !camp) { toast.dismiss(t); return toast.error(ce?.message ?? "campaign create failed"); }
-    const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
-    for (let i = 0; i < recRows.length; i += 500) {
-      await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+    if (!ids.length) { setOtnReqEligible(0); return; }
+    const nowIso = new Date().toISOString();
+    let eligible = 0;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const { count } = await supabase
+        .from("customers")
+        .select("*", { count: "exact", head: true })
+        .in("id", chunk)
+        .gt("window_expires_at", nowIso)
+        .or("opted_in_otn.eq.false,otn_token.is.null");
+      eligible += count ?? 0;
     }
-    toast.dismiss(t);
-    toast.success(`Queued OTN request for ${ids.length} customers`);
-    setSelected({}); setAllFilteredSelected(false);
+    setOtnReqEligible(eligible);
   }
+
+  async function confirmSendOtnRequest() {
+    const title = otnReqTitle.trim();
+    if (!title) return toast.error("Title required");
+    if (title.length > 65) return toast.error("Title must be 65 characters or fewer");
+    setOtnReqSubmitting(true);
+    try {
+      const ids = await getEffectiveIds();
+      if (!ids.length) { toast.error("No recipients"); return; }
+      const t = toast.loading(`Creating OTN request campaign for ${ids.length}…`);
+      const { data: camp, error: ce } = await supabase.from("campaigns").insert({
+        name: `OTN Request ${new Date().toISOString().slice(0,16)}`,
+        message_text: title,
+        msg_type: "otn_request",
+        status: "scheduled",
+        scheduled_at: new Date().toISOString(),
+        total_recipients: ids.length,
+      }).select().single();
+      if (ce || !camp) { toast.dismiss(t); toast.error(ce?.message ?? "campaign create failed"); return; }
+      const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
+      for (let i = 0; i < recRows.length; i += 500) {
+        await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+      }
+      toast.dismiss(t);
+      toast.success(`Queued OTN request for ${ids.length} customers`);
+      setOtnReqOpen(false);
+      setSelected({}); setAllFilteredSelected(false);
+    } finally {
+      setOtnReqSubmitting(false);
+    }
+  }
+
 
   function exportSelected() {
     const list = rows.filter((r) => selectedIds.includes(r.id));
@@ -403,7 +437,7 @@ export default function Customers() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
-                <Button size="sm" variant="outline" onClick={sendBulkOtnRequest}>
+                <Button size="sm" variant="outline" onClick={openOtnRequestPreview}>
                   <BellRing className="h-4 w-4 mr-1.5" /> Send OTN Request
                 </Button>
                 <Button size="sm" variant="outline" onClick={() => { setSelected({}); setAllFilteredSelected(false); }}><X className="h-4 w-4" /></Button>
@@ -476,6 +510,51 @@ export default function Customers() {
           </Card>
         </div>
       </div>
+
+      <Dialog open={otnReqOpen} onOpenChange={setOtnReqOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Confirm OTN opt-in request</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label className="text-xs">Title (max 65 chars) — shown on the opt-in card</Label>
+              <Input
+                value={otnReqTitle}
+                maxLength={65}
+                onChange={(e) => setOtnReqTitle(e.target.value)}
+              />
+              <div className="text-[11px] text-muted-foreground mt-1">{otnReqTitle.length}/65</div>
+            </div>
+
+            <div className="rounded-lg border bg-muted/40 p-4">
+              <div className="text-xs uppercase text-muted-foreground mb-2">Preview (Messenger card)</div>
+              <div className="rounded-md border bg-background p-3 max-w-sm">
+                <div className="flex items-start gap-2">
+                  <BellRing className="h-5 w-5 mt-0.5 text-primary shrink-0" />
+                  <div className="text-sm font-medium leading-snug">{otnReqTitle || "Get notified about new offers & updates"}</div>
+                </div>
+                <Button size="sm" className="mt-3 w-full" disabled>Notify Me</Button>
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-2">
+                Customer taps "Notify Me" → we receive a one-time notification token, then can send 1 follow-up message any time within 1 year.
+              </div>
+            </div>
+
+            <div className="text-sm text-muted-foreground">
+              Selected: <b>{effectiveCount}</b> · Eligible (active 24h window & not already opted-in):{" "}
+              <b>{otnReqEligible === null ? "checking…" : otnReqEligible}</b>
+              {otnReqEligible !== null && otnReqEligible < effectiveCount && (
+                <div className="text-xs mt-1">{effectiveCount - otnReqEligible} will be skipped automatically.</div>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOtnReqOpen(false)}>Cancel</Button>
+            <Button onClick={confirmSendOtnRequest} disabled={otnReqSubmitting || otnReqEligible === 0}>
+              {otnReqSubmitting ? "Queuing…" : `Send to ${otnReqEligible ?? "…"} customers`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(page); loadCounts(); }} />
     </div>
