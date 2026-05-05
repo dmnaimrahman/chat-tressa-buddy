@@ -71,6 +71,10 @@ export default function Customers() {
   const [bulkMsgOpen, setBulkMsgOpen] = useState(false);
   const [bulkMsgText, setBulkMsgText] = useState("");
   const [bulkCampaignName, setBulkCampaignName] = useState("");
+  const [otnReqOpen, setOtnReqOpen] = useState(false);
+  const [otnReqTitle, setOtnReqTitle] = useState("Get notified about new offers & updates");
+  const [otnReqEligible, setOtnReqEligible] = useState<number | null>(null);
+  const [otnReqSubmitting, setOtnReqSubmitting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
