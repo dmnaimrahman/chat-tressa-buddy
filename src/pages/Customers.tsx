@@ -182,14 +182,15 @@ export default function Customers() {
 
   async function sendBulkMessage() {
     if (!bulkMsgText.trim()) return toast.error("Message text required");
-    const ids = await getEffectiveIds();
+    let ids = await getEffectiveIds();
     if (!ids.length) return toast.error("No recipients");
+    if (bulkTestMode) ids = ids.slice(0, 3);
     const t = toast.loading(`Creating campaign for ${ids.length} users…`);
     const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-      name: bulkCampaignName || `Bulk ${new Date().toISOString().slice(0,16)}`,
+      name: (bulkTestMode ? "[TEST] " : "") + (bulkCampaignName || `Bulk ${new Date().toISOString().slice(0,16)}`),
       message_text: bulkMsgText,
       msg_type: "24h_window",
-      status: "scheduled",
+      status: "running",
       scheduled_at: new Date().toISOString(),
       total_recipients: ids.length,
     }).select().single();
@@ -199,9 +200,11 @@ export default function Customers() {
       await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
     }
     await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+    // Trigger runner immediately
+    supabase.functions.invoke("campaign-runner").catch(() => {});
     toast.dismiss(t);
-    toast.success(`Queued ${ids.length} recipients`);
-    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName("");
+    toast.success(`${bulkTestMode ? "TEST: " : ""}Sending to ${ids.length} recipients now…`);
+    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName(""); setBulkTestMode(false);
     setSelected({}); setAllFilteredSelected(false);
   }
 
