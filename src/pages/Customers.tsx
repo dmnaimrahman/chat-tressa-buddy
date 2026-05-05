@@ -645,11 +645,15 @@ export default function Customers() {
                 <div className="text-xs mt-1">{effectiveCount - otnReqEligible} will be skipped automatically.</div>
               )}
             </div>
+            <label className="flex items-start gap-2 text-xs cursor-pointer rounded-md border bg-muted/30 p-2">
+              <Checkbox checked={otnReqTestMode} onCheckedChange={(v) => setOtnReqTestMode(!!v)} className="mt-0.5" />
+              <span><b>Test send</b> — only send the opt-in card to the first 3 recipients first.</span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOtnReqOpen(false)}>Cancel</Button>
             <Button onClick={confirmSendOtnRequest} disabled={otnReqSubmitting || otnReqEligible === 0}>
-              {otnReqSubmitting ? "Queuing…" : `Send to ${otnReqEligible ?? "…"} customers`}
+              {otnReqSubmitting ? "Sending…" : otnReqTestMode ? "Send Test (3)" : `Send to ${otnReqEligible ?? "…"} customers`}
             </Button>
           </DialogFooter>
         </DialogContent>
