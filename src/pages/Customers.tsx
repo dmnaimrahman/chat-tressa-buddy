@@ -403,6 +403,9 @@ export default function Customers() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
+                <Button size="sm" variant="outline" onClick={sendBulkOtnRequest}>
+                  <BellRing className="h-4 w-4 mr-1.5" /> Send OTN Request
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => { setSelected({}); setAllFilteredSelected(false); }}><X className="h-4 w-4" /></Button>
               </CardContent>
             </Card>
