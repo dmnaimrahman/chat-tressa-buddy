@@ -18,6 +18,21 @@ function buildBody(msgType: string, psid: string, text: string, otnToken?: strin
       return { recipient: { id: psid }, messaging_type: "RESPONSE", message: { text } };
     case "otn":
       return { recipient: { one_time_notif_token: otnToken }, messaging_type: "NON_PROMOTIONAL_SUBSCRIPTION", message: { text } };
+    case "otn_request":
+      return {
+        recipient: { id: psid },
+        messaging_type: "RESPONSE",
+        message: {
+          attachment: {
+            type: "template",
+            payload: {
+              template_type: "one_time_notif_req",
+              title: (text || "Get notified about new offers & updates").slice(0, 65),
+              payload: "OTN_OPTIN",
+            },
+          },
+        },
+      };
     case "tag_post_purchase":
       return { recipient: { id: psid }, messaging_type: "MESSAGE_TAG", tag: "POST_PURCHASE_UPDATE", message: { text } };
     case "tag_confirmed_event":
