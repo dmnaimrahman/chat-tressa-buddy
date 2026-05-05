@@ -295,8 +295,9 @@ export default function Customers() {
     if (expiredPolicy !== "otn" && text.length > 1000) return toast.error("Keep message under 1000 chars");
     setExpiredSubmitting(true);
     try {
-      const ids = await getEffectiveIds();
+      let ids = await getEffectiveIds();
       if (!ids.length) { toast.error("No recipients"); return; }
+      if (expiredTestMode) ids = ids.slice(0, 3);
       const t = toast.loading(`Creating campaign for ${ids.length}…`);
       const labelMap: Record<string, string> = {
         otn: "OTN Send",
@@ -304,10 +305,10 @@ export default function Customers() {
         tag_confirmed_event: "Tag: Confirmed Event Update",
       };
       const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-        name: `${labelMap[expiredPolicy]} ${new Date().toISOString().slice(0,16)}`,
+        name: `${expiredTestMode ? "[TEST] " : ""}${labelMap[expiredPolicy]} ${new Date().toISOString().slice(0,16)}`,
         message_text: text,
         msg_type: expiredPolicy,
-        status: "scheduled",
+        status: "running",
         scheduled_at: new Date().toISOString(),
         total_recipients: ids.length,
       }).select().single();
@@ -317,9 +318,10 @@ export default function Customers() {
         await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
       }
       await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+      supabase.functions.invoke("campaign-runner").catch(() => {});
       toast.dismiss(t);
-      toast.success(`Queued ${ids.length} recipients via ${labelMap[expiredPolicy]}`);
-      setExpiredOpen(false);
+      toast.success(`${expiredTestMode ? "TEST: " : ""}Sending to ${ids.length} via ${labelMap[expiredPolicy]} now…`);
+      setExpiredOpen(false); setExpiredTestMode(false);
       setSelected({}); setAllFilteredSelected(false);
     } finally {
       setExpiredSubmitting(false);
