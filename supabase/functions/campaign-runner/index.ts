@@ -18,6 +18,21 @@ function buildBody(msgType: string, psid: string, text: string, otnToken?: strin
       return { recipient: { id: psid }, messaging_type: "RESPONSE", message: { text } };
     case "otn":
       return { recipient: { one_time_notif_token: otnToken }, messaging_type: "NON_PROMOTIONAL_SUBSCRIPTION", message: { text } };
+    case "otn_request":
+      return {
+        recipient: { id: psid },
+        messaging_type: "RESPONSE",
+        message: {
+          attachment: {
+            type: "template",
+            payload: {
+              template_type: "one_time_notif_req",
+              title: (text || "Get notified about new offers & updates").slice(0, 65),
+              payload: "OTN_OPTIN",
+            },
+          },
+        },
+      };
     case "tag_post_purchase":
       return { recipient: { id: psid }, messaging_type: "MESSAGE_TAG", tag: "POST_PURCHASE_UPDATE", message: { text } };
     case "tag_confirmed_event":
@@ -87,6 +102,17 @@ Deno.serve(async (req) => {
       } else if (c.msg_type === "otn") {
         if (!cust.opted_in_otn || !cust.otn_token) {
           await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "no_otn" }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+      } else if (c.msg_type === "otn_request") {
+        if (!cust.window_expires_at || new Date(cust.window_expires_at).getTime() < Date.now()) {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "24h_expired" }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+        if (cust.opted_in_otn && cust.otn_token) {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "already_opted_in" }).eq("id", r.id);
           skipped++;
           continue;
         }

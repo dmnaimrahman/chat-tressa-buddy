@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, History } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, History, BellRing } from "lucide-react";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
@@ -183,6 +183,29 @@ export default function Customers() {
     toast.dismiss(t);
     toast.success(`Queued ${ids.length} recipients`);
     setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName("");
+    setSelected({}); setAllFilteredSelected(false);
+  }
+
+  async function sendBulkOtnRequest() {
+    const ids = await getEffectiveIds();
+    if (!ids.length) return toast.error("No recipients");
+    if (!confirm(`Send OTN opt-in request to ${ids.length} customers? Only those with an active 24h window and not already opted-in will receive it.`)) return;
+    const t = toast.loading(`Creating OTN request campaign for ${ids.length}…`);
+    const { data: camp, error: ce } = await supabase.from("campaigns").insert({
+      name: `OTN Request ${new Date().toISOString().slice(0,16)}`,
+      message_text: "Get notified about new offers & updates",
+      msg_type: "otn_request",
+      status: "scheduled",
+      scheduled_at: new Date().toISOString(),
+      total_recipients: ids.length,
+    }).select().single();
+    if (ce || !camp) { toast.dismiss(t); return toast.error(ce?.message ?? "campaign create failed"); }
+    const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
+    for (let i = 0; i < recRows.length; i += 500) {
+      await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+    }
+    toast.dismiss(t);
+    toast.success(`Queued OTN request for ${ids.length} customers`);
     setSelected({}); setAllFilteredSelected(false);
   }
 
@@ -380,6 +403,9 @@ export default function Customers() {
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
+                <Button size="sm" variant="outline" onClick={sendBulkOtnRequest}>
+                  <BellRing className="h-4 w-4 mr-1.5" /> Send OTN Request
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => { setSelected({}); setAllFilteredSelected(false); }}><X className="h-4 w-4" /></Button>
               </CardContent>
             </Card>
