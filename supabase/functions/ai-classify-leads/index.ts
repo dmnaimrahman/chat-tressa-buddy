@@ -59,13 +59,16 @@ async function classifyWithAI(name: string | null, msgs: { from: string; text: s
   if (!msgs.length) return { status: "intake", reason: "no messages" };
   const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
   const sys = `You analyse Facebook/Instagram Page chats (Bangla & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY via the tool call.
-Categories:
-- "ordered": order is confirmed/placed. e.g. "your order is confirmed", "অর্ডার কনফার্ম", payment received.
-- "hot_lead": customer SHARED order details (address, phone, size, qty) but order/payment not yet confirmed.
-- "potential": clear buying intent without details yet ("I will order", "amake lagbe", "kivabe nibo").
-- "info_seeker": only asking price/size/availability/product info, no buying intent yet.
-- "not_interested": customer declined ("no", "lagbe na", "thanks not now").
-- "intake": no real conversation, only greeting / sticker / single hi.`;
+
+STRICT RULES:
+- "ordered": ONLY if the PAGE explicitly confirms the order (e.g. "your order is confirmed", "অর্ডার কনফার্ম হয়েছে", "order placed", tracking/invoice id sent) OR the customer confirms payment was completed. Customer just sharing name/address/phone is NOT "ordered".
+- "hot_lead": Customer SHARED order details (name, address, phone, size, qty, product pick) but NO confirmation message from the Page yet. This is the default when buyer info is given but order not yet confirmed.
+- "potential": Clear buying intent without details ("ami nibo", "I will order", "kivabe nibo", "koto").
+- "info_seeker": Only asking price/size/availability/product info, no buying intent.
+- "not_interested": Customer declined ("no", "lagbe na", "thanks not now").
+- "intake": No real conversation — only greeting / sticker / single hi / blank.
+
+When in doubt between "ordered" and "hot_lead", choose "hot_lead". Never mark "ordered" without an explicit confirmation message.`;
   const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
