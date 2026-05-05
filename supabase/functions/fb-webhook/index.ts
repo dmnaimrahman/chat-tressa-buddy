@@ -87,6 +87,20 @@ Deno.serve(async (req) => {
               policy_used: "inbound",
               fb_message_id: ev.message.mid,
             });
+            // Fire-and-forget AI reanalysis for this customer on new inbound message
+            if (cust?.id) {
+              const cronSecret = Deno.env.get("CRON_SECRET");
+              if (cronSecret) {
+                fetch(`${SUPABASE_URL}/functions/v1/ai-classify-leads`, {
+                  method: "POST",
+                  headers: {
+                    "Authorization": `Bearer ${cronSecret}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ customer_ids: [cust.id] }),
+                }).catch((e) => console.error("ai reanalysis trigger failed", e));
+              }
+            }
           } else if (ev.optin?.one_time_notif_token) {
             await sb.from("customers").update({
               opted_in_otn: true,
