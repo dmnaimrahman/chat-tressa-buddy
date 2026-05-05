@@ -75,6 +75,13 @@ export default function Customers() {
   const [otnReqTitle, setOtnReqTitle] = useState("Get notified about new offers & updates");
   const [otnReqEligible, setOtnReqEligible] = useState<number | null>(null);
   const [otnReqSubmitting, setOtnReqSubmitting] = useState(false);
+  // Reach-expired (outside 24h) state
+  const [expiredOpen, setExpiredOpen] = useState(false);
+  const [expiredPolicy, setExpiredPolicy] = useState<"otn" | "tag_post_purchase" | "tag_confirmed_event">("otn");
+  const [expiredText, setExpiredText] = useState("");
+  const [expiredAck, setExpiredAck] = useState(false);
+  const [expiredEligible, setExpiredEligible] = useState<number | null>(null);
+  const [expiredSubmitting, setExpiredSubmitting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
@@ -242,6 +249,69 @@ export default function Customers() {
     }
   }
 
+  async function openExpiredDialog() {
+    setExpiredEligible(null);
+    setExpiredAck(false);
+    setExpiredText("");
+    setExpiredOpen(true);
+    const ids = await getEffectiveIds();
+    if (!ids.length) { setExpiredEligible(0); return; }
+    // Eligibility depends on policy. For now, count by selected ids; runner enforces gates.
+    // For OTN: must have opted_in_otn + otn_token. For tags: any (Meta enforces).
+    const nowIso = new Date().toISOString();
+    let eligible = 0;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      let q = supabase.from("customers").select("*", { count: "exact", head: true }).in("id", chunk);
+      if (expiredPolicy === "otn") {
+        q = q.eq("opted_in_otn", true).not("otn_token", "is", null);
+      } else {
+        // Message tags: target only customers whose 24h window is EXPIRED (no need to spend tag on active)
+        q = q.or(`window_expires_at.lte.${nowIso},window_expires_at.is.null`);
+      }
+      const { count } = await q;
+      eligible += count ?? 0;
+    }
+    setExpiredEligible(eligible);
+  }
+
+  async function confirmSendExpired() {
+    if (!expiredAck) return toast.error("Please acknowledge the policy guidelines");
+    const text = expiredText.trim();
+    if (!text) return toast.error("Message required");
+    if (expiredPolicy !== "otn" && text.length > 1000) return toast.error("Keep message under 1000 chars");
+    setExpiredSubmitting(true);
+    try {
+      const ids = await getEffectiveIds();
+      if (!ids.length) { toast.error("No recipients"); return; }
+      const t = toast.loading(`Creating campaign for ${ids.length}…`);
+      const labelMap: Record<string, string> = {
+        otn: "OTN Send",
+        tag_post_purchase: "Tag: Post-Purchase Update",
+        tag_confirmed_event: "Tag: Confirmed Event Update",
+      };
+      const { data: camp, error: ce } = await supabase.from("campaigns").insert({
+        name: `${labelMap[expiredPolicy]} ${new Date().toISOString().slice(0,16)}`,
+        message_text: text,
+        msg_type: expiredPolicy,
+        status: "scheduled",
+        scheduled_at: new Date().toISOString(),
+        total_recipients: ids.length,
+      }).select().single();
+      if (ce || !camp) { toast.dismiss(t); toast.error(ce?.message ?? "campaign create failed"); return; }
+      const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
+      for (let i = 0; i < recRows.length; i += 500) {
+        await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+      }
+      await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+      toast.dismiss(t);
+      toast.success(`Queued ${ids.length} recipients via ${labelMap[expiredPolicy]}`);
+      setExpiredOpen(false);
+      setSelected({}); setAllFilteredSelected(false);
+    } finally {
+      setExpiredSubmitting(false);
+    }
+  }
 
   function exportSelected() {
     const list = rows.filter((r) => selectedIds.includes(r.id));
@@ -440,6 +510,9 @@ export default function Customers() {
                 <Button size="sm" variant="outline" onClick={openOtnRequestPreview}>
                   <BellRing className="h-4 w-4 mr-1.5" /> Send OTN Request
                 </Button>
+                <Button size="sm" variant="outline" onClick={openExpiredDialog}>
+                  <RefreshCw className="h-4 w-4 mr-1.5" /> Reach Expired (OTN/Tag)
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => { setSelected({}); setAllFilteredSelected(false); }}><X className="h-4 w-4" /></Button>
               </CardContent>
             </Card>
@@ -551,6 +624,64 @@ export default function Customers() {
             <Button variant="outline" onClick={() => setOtnReqOpen(false)}>Cancel</Button>
             <Button onClick={confirmSendOtnRequest} disabled={otnReqSubmitting || otnReqEligible === 0}>
               {otnReqSubmitting ? "Queuing…" : `Send to ${otnReqEligible ?? "…"} customers`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={expiredOpen} onOpenChange={setExpiredOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader><DialogTitle>Reach Expired Customers (outside 24h window)</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <div className="rounded-md border border-status-failed/40 bg-status-failed/5 p-3 text-xs space-y-1.5">
+              <div className="font-semibold text-status-failed">⚠️ Use carefully — Meta Policy Guidelines</div>
+              <ul className="list-disc pl-4 space-y-1 text-muted-foreground">
+                <li><b>OTN (One-Time Notification)</b>: Only customers who tapped "Notify Me" earlier. Each token = exactly 1 message, valid 1 year. Token is consumed after sending.</li>
+                <li><b>POST_PURCHASE_UPDATE tag</b>: Only for confirmed orders — shipping updates, delivery, receipts. Promotional content = Page ban risk.</li>
+                <li><b>CONFIRMED_EVENT_UPDATE tag</b>: Only for booked appointments / events the customer confirmed (reminders, changes).</li>
+                <li>❌ <b>Never</b> use tags for promotions, sales, discounts, generic re-engagement — Meta will restrict the Page.</li>
+                <li>Keep messages relevant, transactional, and personal. Don't spam the same audience.</li>
+              </ul>
+            </div>
+
+            <div>
+              <Label className="text-xs">Sending policy</Label>
+              <Select value={expiredPolicy} onValueChange={(v) => { setExpiredPolicy(v as any); setExpiredEligible(null); setTimeout(openExpiredDialog, 0); }}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="otn">OTN — One-Time Notification (uses opt-in token)</SelectItem>
+                  <SelectItem value="tag_post_purchase">POST_PURCHASE_UPDATE (orders only)</SelectItem>
+                  <SelectItem value="tag_confirmed_event">CONFIRMED_EVENT_UPDATE (bookings only)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-xs">Message</Label>
+              <Textarea rows={4} value={expiredText} onChange={(e) => setExpiredText(e.target.value)} placeholder={
+                expiredPolicy === "otn" ? "Your offer/update message…"
+                : expiredPolicy === "tag_post_purchase" ? "e.g. Your order #1234 has shipped, tracking: …"
+                : "e.g. Reminder: your booking is tomorrow at 5pm"
+              } />
+            </div>
+
+            <div className="text-sm text-muted-foreground">
+              Selected: <b>{effectiveCount}</b> · Eligible for <b>{expiredPolicy}</b>:{" "}
+              <b>{expiredEligible === null ? "checking…" : expiredEligible}</b>
+              {expiredEligible !== null && expiredEligible < effectiveCount && (
+                <div className="text-xs mt-1">{effectiveCount - expiredEligible} will be skipped automatically.</div>
+              )}
+            </div>
+
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <Checkbox checked={expiredAck} onCheckedChange={(v) => setExpiredAck(!!v)} className="mt-0.5" />
+              <span>I confirm this message complies with Meta's policy for the selected channel and is not promotional spam.</span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExpiredOpen(false)}>Cancel</Button>
+            <Button onClick={confirmSendExpired} disabled={expiredSubmitting || !expiredAck || expiredEligible === 0}>
+              {expiredSubmitting ? "Queuing…" : `Send to ${expiredEligible ?? "…"} customers`}
             </Button>
           </DialogFooter>
         </DialogContent>
