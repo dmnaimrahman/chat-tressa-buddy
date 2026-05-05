@@ -48,7 +48,11 @@ function rangeStart(v: string) {
 }
 
 export default function Customers() {
-  const [statuses, setStatuses] = useState<LeadStatus[]>([]);
+  const [searchParams] = useSearchParams();
+  const initStatus = searchParams.get("status");
+  const [statuses, setStatuses] = useState<LeadStatus[]>(
+    initStatus && (LEAD_STATUSES as readonly string[]).includes(initStatus) ? [initStatus as LeadStatus] : []
+  );
   const [time, setTime] = useState("all");
   const [customFrom, setCustomFrom] = useState<string>("");
   const [customTo, setCustomTo] = useState<string>("");
