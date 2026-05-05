@@ -510,6 +510,9 @@ export default function Customers() {
                 <Button size="sm" variant="outline" onClick={openOtnRequestPreview}>
                   <BellRing className="h-4 w-4 mr-1.5" /> Send OTN Request
                 </Button>
+                <Button size="sm" variant="outline" onClick={openExpiredDialog}>
+                  <RefreshCw className="h-4 w-4 mr-1.5" /> Reach Expired (OTN/Tag)
+                </Button>
                 <Button size="sm" variant="outline" onClick={() => { setSelected({}); setAllFilteredSelected(false); }}><X className="h-4 w-4" /></Button>
               </CardContent>
             </Card>
