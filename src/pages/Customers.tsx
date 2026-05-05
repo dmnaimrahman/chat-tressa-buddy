@@ -330,15 +330,48 @@ export default function Customers() {
         </div>
 
         <div>
-          {selectedIds.length > 0 && (
+          {(selectedIds.length > 0 || allFilteredSelected) && (
             <Card className="mb-3">
               <CardContent className="p-3 flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">{selectedIds.length} selected</span>
+                <span className="text-sm font-medium">{effectiveCount} selected{allFilteredSelected ? " (all filtered)" : ""}</span>
+                {!allFilteredSelected && total > selectedIds.length && (
+                  <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setAllFilteredSelected(true)}>
+                    Select all {total} filtered
+                  </Button>
+                )}
                 <Select onValueChange={(v) => bulkSetStatus(v as LeadStatus)}>
                   <SelectTrigger className="w-48"><SelectValue placeholder="Change lead status" /></SelectTrigger>
                   <SelectContent>{LEAD_STATUSES.map((s) => <SelectItem key={s} value={s}>{LEAD_LABELS[s]}</SelectItem>)}</SelectContent>
                 </Select>
-                <Button size="sm" variant="outline" onClick={() => setSelected({})}><X className="h-4 w-4" /></Button>
+                <Dialog open={bulkMsgOpen} onOpenChange={setBulkMsgOpen}>
+                  <DialogTrigger asChild>
+                    <Button size="sm" variant="default"><MessageSquare className="h-4 w-4 mr-1.5" /> Send Message</Button>
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader><DialogTitle>Send message to {effectiveCount} customers</DialogTitle></DialogHeader>
+                    <div className="space-y-3">
+                      <div>
+                        <Label className="text-xs">Campaign name (optional)</Label>
+                        <Input value={bulkCampaignName} onChange={(e) => setBulkCampaignName(e.target.value)} placeholder="e.g. October Promo" />
+                      </div>
+                      <div>
+                        <Label className="text-xs">Message</Label>
+                        <Textarea rows={5} value={bulkMsgText} onChange={(e) => setBulkMsgText(e.target.value)} placeholder="Type your message…" />
+                      </div>
+                      {bulkMsgText && (
+                        <div className="rounded-md border bg-muted/40 p-3 text-sm">
+                          <div className="text-xs uppercase text-muted-foreground mb-1">Preview</div>
+                          {bulkMsgText}
+                        </div>
+                      )}
+                    </div>
+                    <DialogFooter>
+                      <Button variant="outline" onClick={() => setBulkMsgOpen(false)}>Cancel</Button>
+                      <Button onClick={sendBulkMessage}>Queue Campaign</Button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
+                <Button size="sm" variant="outline" onClick={() => { setSelected({}); setAllFilteredSelected(false); }}><X className="h-4 w-4" /></Button>
               </CardContent>
             </Card>
           )}
