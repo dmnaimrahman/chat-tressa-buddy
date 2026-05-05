@@ -71,10 +71,12 @@ export default function Customers() {
   const [bulkMsgOpen, setBulkMsgOpen] = useState(false);
   const [bulkMsgText, setBulkMsgText] = useState("");
   const [bulkCampaignName, setBulkCampaignName] = useState("");
+  const [bulkTestMode, setBulkTestMode] = useState(false);
   const [otnReqOpen, setOtnReqOpen] = useState(false);
   const [otnReqTitle, setOtnReqTitle] = useState("Get notified about new offers & updates");
   const [otnReqEligible, setOtnReqEligible] = useState<number | null>(null);
   const [otnReqSubmitting, setOtnReqSubmitting] = useState(false);
+  const [otnReqTestMode, setOtnReqTestMode] = useState(false);
   // Reach-expired (outside 24h) state
   const [expiredOpen, setExpiredOpen] = useState(false);
   const [expiredPolicy, setExpiredPolicy] = useState<"otn" | "tag_post_purchase" | "tag_confirmed_event">("otn");
@@ -82,6 +84,8 @@ export default function Customers() {
   const [expiredAck, setExpiredAck] = useState(false);
   const [expiredEligible, setExpiredEligible] = useState<number | null>(null);
   const [expiredSubmitting, setExpiredSubmitting] = useState(false);
+  const [expiredTestMode, setExpiredTestMode] = useState(false);
+  const [sandboxOn, setSandboxOn] = useState<boolean | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
@@ -141,6 +145,10 @@ export default function Customers() {
   }
 
   useEffect(() => { loadCounts(); const t = setInterval(loadCounts, 30000); return () => clearInterval(t); }, []);
+  useEffect(() => {
+    supabase.from("app_config").select("sandbox_mode").limit(1).maybeSingle()
+      .then(({ data }) => setSandboxOn(!!data?.sandbox_mode));
+  }, []);
   useEffect(() => { loadPage(0); setAllFilteredSelected(false); /* eslint-disable-next-line */ }, [statuses, time, customFrom, customTo, windowFilter, otnFilter, platformFilter, pageSize]);
 
   const matchedCount = total;
@@ -174,14 +182,15 @@ export default function Customers() {
 
   async function sendBulkMessage() {
     if (!bulkMsgText.trim()) return toast.error("Message text required");
-    const ids = await getEffectiveIds();
+    let ids = await getEffectiveIds();
     if (!ids.length) return toast.error("No recipients");
+    if (bulkTestMode) ids = ids.slice(0, 3);
     const t = toast.loading(`Creating campaign for ${ids.length} users…`);
     const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-      name: bulkCampaignName || `Bulk ${new Date().toISOString().slice(0,16)}`,
+      name: (bulkTestMode ? "[TEST] " : "") + (bulkCampaignName || `Bulk ${new Date().toISOString().slice(0,16)}`),
       message_text: bulkMsgText,
       msg_type: "24h_window",
-      status: "scheduled",
+      status: "running",
       scheduled_at: new Date().toISOString(),
       total_recipients: ids.length,
     }).select().single();
@@ -191,9 +200,11 @@ export default function Customers() {
       await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
     }
     await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+    // Trigger runner immediately
+    supabase.functions.invoke("campaign-runner").catch(() => {});
     toast.dismiss(t);
-    toast.success(`Queued ${ids.length} recipients`);
-    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName("");
+    toast.success(`${bulkTestMode ? "TEST: " : ""}Sending to ${ids.length} recipients now…`);
+    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName(""); setBulkTestMode(false);
     setSelected({}); setAllFilteredSelected(false);
   }
 
@@ -224,14 +235,15 @@ export default function Customers() {
     if (title.length > 65) return toast.error("Title must be 65 characters or fewer");
     setOtnReqSubmitting(true);
     try {
-      const ids = await getEffectiveIds();
+      let ids = await getEffectiveIds();
       if (!ids.length) { toast.error("No recipients"); return; }
+      if (otnReqTestMode) ids = ids.slice(0, 3);
       const t = toast.loading(`Creating OTN request campaign for ${ids.length}…`);
       const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-        name: `OTN Request ${new Date().toISOString().slice(0,16)}`,
+        name: `${otnReqTestMode ? "[TEST] " : ""}OTN Request ${new Date().toISOString().slice(0,16)}`,
         message_text: title,
         msg_type: "otn_request",
-        status: "scheduled",
+        status: "running",
         scheduled_at: new Date().toISOString(),
         total_recipients: ids.length,
       }).select().single();
@@ -240,9 +252,10 @@ export default function Customers() {
       for (let i = 0; i < recRows.length; i += 500) {
         await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
       }
+      supabase.functions.invoke("campaign-runner").catch(() => {});
       toast.dismiss(t);
-      toast.success(`Queued OTN request for ${ids.length} customers`);
-      setOtnReqOpen(false);
+      toast.success(`${otnReqTestMode ? "TEST: " : ""}Sending OTN request to ${ids.length} now…`);
+      setOtnReqOpen(false); setOtnReqTestMode(false);
       setSelected({}); setAllFilteredSelected(false);
     } finally {
       setOtnReqSubmitting(false);
@@ -282,8 +295,9 @@ export default function Customers() {
     if (expiredPolicy !== "otn" && text.length > 1000) return toast.error("Keep message under 1000 chars");
     setExpiredSubmitting(true);
     try {
-      const ids = await getEffectiveIds();
+      let ids = await getEffectiveIds();
       if (!ids.length) { toast.error("No recipients"); return; }
+      if (expiredTestMode) ids = ids.slice(0, 3);
       const t = toast.loading(`Creating campaign for ${ids.length}…`);
       const labelMap: Record<string, string> = {
         otn: "OTN Send",
@@ -291,10 +305,10 @@ export default function Customers() {
         tag_confirmed_event: "Tag: Confirmed Event Update",
       };
       const { data: camp, error: ce } = await supabase.from("campaigns").insert({
-        name: `${labelMap[expiredPolicy]} ${new Date().toISOString().slice(0,16)}`,
+        name: `${expiredTestMode ? "[TEST] " : ""}${labelMap[expiredPolicy]} ${new Date().toISOString().slice(0,16)}`,
         message_text: text,
         msg_type: expiredPolicy,
-        status: "scheduled",
+        status: "running",
         scheduled_at: new Date().toISOString(),
         total_recipients: ids.length,
       }).select().single();
@@ -304,9 +318,10 @@ export default function Customers() {
         await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
       }
       await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+      supabase.functions.invoke("campaign-runner").catch(() => {});
       toast.dismiss(t);
-      toast.success(`Queued ${ids.length} recipients via ${labelMap[expiredPolicy]}`);
-      setExpiredOpen(false);
+      toast.success(`${expiredTestMode ? "TEST: " : ""}Sending to ${ids.length} via ${labelMap[expiredPolicy]} now…`);
+      setExpiredOpen(false); setExpiredTestMode(false);
       setSelected({}); setAllFilteredSelected(false);
     } finally {
       setExpiredSubmitting(false);
@@ -348,6 +363,11 @@ export default function Customers() {
 
   return (
     <div className="p-4 md:p-6 max-w-[1600px] mx-auto">
+      {sandboxOn && (
+        <div className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          ⚠️ <b>Sandbox mode is ON</b> — sends are simulated and will NOT reach Meta. Disable it in Settings to send real messages.
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
           <h1 className="text-2xl font-semibold">Customers</h1>
@@ -500,10 +520,16 @@ export default function Customers() {
                           {bulkMsgText}
                         </div>
                       )}
+                      <label className="flex items-start gap-2 text-xs cursor-pointer rounded-md border bg-muted/30 p-2">
+                        <Checkbox checked={bulkTestMode} onCheckedChange={(v) => setBulkTestMode(!!v)} className="mt-0.5" />
+                        <span><b>Test send</b> — only send to the first 3 recipients to verify the message before the full blast.</span>
+                      </label>
                     </div>
                     <DialogFooter>
                       <Button variant="outline" onClick={() => setBulkMsgOpen(false)}>Cancel</Button>
-                      <Button onClick={sendBulkMessage}>Queue Campaign</Button>
+                      <Button onClick={sendBulkMessage}>
+                        {bulkTestMode ? `Send Test (3)` : `Send to ${effectiveCount}`}
+                      </Button>
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
@@ -619,11 +645,15 @@ export default function Customers() {
                 <div className="text-xs mt-1">{effectiveCount - otnReqEligible} will be skipped automatically.</div>
               )}
             </div>
+            <label className="flex items-start gap-2 text-xs cursor-pointer rounded-md border bg-muted/30 p-2">
+              <Checkbox checked={otnReqTestMode} onCheckedChange={(v) => setOtnReqTestMode(!!v)} className="mt-0.5" />
+              <span><b>Test send</b> — only send the opt-in card to the first 3 recipients first.</span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOtnReqOpen(false)}>Cancel</Button>
             <Button onClick={confirmSendOtnRequest} disabled={otnReqSubmitting || otnReqEligible === 0}>
-              {otnReqSubmitting ? "Queuing…" : `Send to ${otnReqEligible ?? "…"} customers`}
+              {otnReqSubmitting ? "Sending…" : otnReqTestMode ? "Send Test (3)" : `Send to ${otnReqEligible ?? "…"} customers`}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -677,11 +707,15 @@ export default function Customers() {
               <Checkbox checked={expiredAck} onCheckedChange={(v) => setExpiredAck(!!v)} className="mt-0.5" />
               <span>I confirm this message complies with Meta's policy for the selected channel and is not promotional spam.</span>
             </label>
+            <label className="flex items-start gap-2 text-xs cursor-pointer rounded-md border bg-muted/30 p-2">
+              <Checkbox checked={expiredTestMode} onCheckedChange={(v) => setExpiredTestMode(!!v)} className="mt-0.5" />
+              <span><b>Test send</b> — only send to the first 3 recipients to verify before the full campaign.</span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setExpiredOpen(false)}>Cancel</Button>
             <Button onClick={confirmSendExpired} disabled={expiredSubmitting || !expiredAck || expiredEligible === 0}>
-              {expiredSubmitting ? "Queuing…" : `Send to ${expiredEligible ?? "…"} customers`}
+              {expiredSubmitting ? "Sending…" : expiredTestMode ? "Send Test (3)" : `Send to ${expiredEligible ?? "…"} customers`}
             </Button>
           </DialogFooter>
         </DialogContent>
