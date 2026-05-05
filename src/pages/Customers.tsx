@@ -71,10 +71,12 @@ export default function Customers() {
   const [bulkMsgOpen, setBulkMsgOpen] = useState(false);
   const [bulkMsgText, setBulkMsgText] = useState("");
   const [bulkCampaignName, setBulkCampaignName] = useState("");
+  const [bulkTestMode, setBulkTestMode] = useState(false);
   const [otnReqOpen, setOtnReqOpen] = useState(false);
   const [otnReqTitle, setOtnReqTitle] = useState("Get notified about new offers & updates");
   const [otnReqEligible, setOtnReqEligible] = useState<number | null>(null);
   const [otnReqSubmitting, setOtnReqSubmitting] = useState(false);
+  const [otnReqTestMode, setOtnReqTestMode] = useState(false);
   // Reach-expired (outside 24h) state
   const [expiredOpen, setExpiredOpen] = useState(false);
   const [expiredPolicy, setExpiredPolicy] = useState<"otn" | "tag_post_purchase" | "tag_confirmed_event">("otn");
@@ -82,6 +84,8 @@ export default function Customers() {
   const [expiredAck, setExpiredAck] = useState(false);
   const [expiredEligible, setExpiredEligible] = useState<number | null>(null);
   const [expiredSubmitting, setExpiredSubmitting] = useState(false);
+  const [expiredTestMode, setExpiredTestMode] = useState(false);
+  const [sandboxOn, setSandboxOn] = useState<boolean | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
