@@ -180,7 +180,7 @@ export default function Customers() {
     const { data: camp, error: ce } = await supabase.from("campaigns").insert({
       name: bulkCampaignName || `Bulk ${new Date().toISOString().slice(0,16)}`,
       message_text: bulkMsgText,
-      msg_type: "RESPONSE",
+      msg_type: "24h_window",
       status: "scheduled",
       scheduled_at: new Date().toISOString(),
       total_recipients: ids.length,
