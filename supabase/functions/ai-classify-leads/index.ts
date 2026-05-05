@@ -17,22 +17,18 @@ function json(b: unknown, status = 200) {
   return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
 
-async function getPageToken(sb: ReturnType<typeof createClient>): Promise<string | null> {
+async function getPageToken(sb: ReturnType<typeof createClient>) {
   const { data } = await sb.from("app_config").select("fb_page_token_enc").limit(1).maybeSingle();
-  if (data?.fb_page_token_enc) {
-    try { return await decryptSecret(data.fb_page_token_enc); } catch { /* */ }
-  }
+  if (data?.fb_page_token_enc) { try { return await decryptSecret(data.fb_page_token_enc); } catch {} }
   return Deno.env.get("FB_PAGE_TOKEN") ?? null;
 }
-async function getPageId(sb: ReturnType<typeof createClient>): Promise<string | null> {
+async function getPageId(sb: ReturnType<typeof createClient>) {
   const { data } = await sb.from("app_config").select("fb_page_id").limit(1).maybeSingle();
   return data?.fb_page_id || Deno.env.get("FB_PAGE_ID") || null;
 }
 
-// Fetch the recent messages between page and a specific PSID
 async function fetchMessagesForPsid(pageId: string, token: string, psid: string, platform: string) {
   const base = "https://graph.facebook.com/v19.0";
-  // Find conversation with this user
   const convUrl = new URL(`${base}/${pageId}/conversations`);
   convUrl.searchParams.set("user_id", psid);
   convUrl.searchParams.set("fields", "id");
@@ -43,14 +39,13 @@ async function fetchMessagesForPsid(pageId: string, token: string, psid: string,
   if (!cr.ok) throw new Error(`conv lookup: ${JSON.stringify(cj)}`);
   const convId = cj.data?.[0]?.id;
   if (!convId) return [];
-
   const msgUrl = new URL(`${base}/${convId}`);
-  msgUrl.searchParams.set("fields", "messages.limit(25){message,from,created_time}");
+  msgUrl.searchParams.set("fields", "messages.limit(40){message,from,created_time}");
   msgUrl.searchParams.set("access_token", token);
   const mr = await fetch(msgUrl.toString());
   const mj: any = await mr.json();
   if (!mr.ok) throw new Error(`msg fetch: ${JSON.stringify(mj)}`);
-  const msgs = (mj.messages?.data ?? []).reverse(); // oldest first
+  const msgs = (mj.messages?.data ?? []).reverse();
   return msgs.map((m: any) => ({
     from: m.from?.id === pageId ? "page" : "customer",
     text: m.message ?? "",
@@ -58,15 +53,19 @@ async function fetchMessagesForPsid(pageId: string, token: string, psid: string,
   }));
 }
 
+const CATEGORIES = ["ordered", "hot_lead", "potential", "info_seeker", "not_interested", "intake"] as const;
+
 async function classifyWithAI(name: string | null, msgs: { from: string; text: string }[]) {
   if (!msgs.length) return { status: "intake", reason: "no messages" };
   const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
-  const sys = `You analyse Facebook/Instagram Page chats (Bangla & English mixed) and classify the customer's lead status.
-Return ONLY via the tool call. Categories:
-- "ordered": clear order confirmation by page or customer (e.g. "your order is confirmed", "অর্ডার কনফার্ম", "ami nicchi", payment/address shared & accepted).
-- "potential": customer asked about product/price/availability but no confirmation yet.
-- "not_potential": only greetings, spam, irrelevant, or customer declined.
-- "intake": no real conversation / empty.`;
+  const sys = `You analyse Facebook/Instagram Page chats (Bangla & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY via the tool call.
+Categories:
+- "ordered": order is confirmed/placed. e.g. "your order is confirmed", "অর্ডার কনফার্ম", payment received.
+- "hot_lead": customer SHARED order details (address, phone, size, qty) but order/payment not yet confirmed.
+- "potential": clear buying intent without details yet ("I will order", "amake lagbe", "kivabe nibo").
+- "info_seeker": only asking price/size/availability/product info, no buying intent yet.
+- "not_interested": customer declined ("no", "lagbe na", "thanks not now").
+- "intake": no real conversation, only greeting / sticker / single hi.`;
   const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
@@ -74,18 +73,18 @@ Return ONLY via the tool call. Categories:
       model: "google/gemini-2.5-flash",
       messages: [
         { role: "system", content: sys },
-        { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nChat:\n${transcript}` },
+        { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
       ],
       tools: [{
         type: "function",
         function: {
           name: "set_lead_status",
-          description: "Classify the lead",
+          description: "Classify the lead based on full conversation",
           parameters: {
             type: "object",
             properties: {
-              status: { type: "string", enum: ["ordered", "potential", "not_potential", "intake"] },
-              reason: { type: "string" },
+              status: { type: "string", enum: [...CATEGORIES] },
+              reason: { type: "string", description: "Short justification (1 sentence)" },
             },
             required: ["status", "reason"],
             additionalProperties: false,
@@ -95,10 +94,9 @@ Return ONLY via the tool call. Categories:
       tool_choice: { type: "function", function: { name: "set_lead_status" } },
     }),
   });
-  if (!resp.ok) {
-    const t = await resp.text();
-    throw new Error(`AI ${resp.status}: ${t}`);
-  }
+  if (resp.status === 429) throw new Error("rate_limited");
+  if (resp.status === 402) throw new Error("ai_credits_exhausted");
+  if (!resp.ok) throw new Error(`AI ${resp.status}: ${await resp.text()}`);
   const j: any = await resp.json();
   const args = j.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
   if (!args) throw new Error("no tool call");
@@ -126,9 +124,12 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const customerIds: string[] | undefined = body.customer_ids;
     const limit: number = Math.min(body.limit ?? 25, 100);
-    const onlyIntake: boolean = body.only_intake ?? !customerIds;
+    const onlyStale: boolean = body.only_stale ?? !customerIds; // skip already-analyzed unless interaction is newer
+    const onlyIntake: boolean = body.only_intake ?? false;
 
-    let q = sb.from("customers").select("id, fb_psid, name, platform, lead_status").order("last_interaction", { ascending: false });
+    let q = sb.from("customers")
+      .select("id, fb_psid, name, platform, lead_status, last_interaction, last_analyzed_at")
+      .order("last_interaction", { ascending: false });
     if (customerIds?.length) q = q.in("id", customerIds);
     else {
       if (onlyIntake) q = q.eq("lead_status", "intake");
@@ -137,17 +138,40 @@ Deno.serve(async (req) => {
     const { data: cust, error } = await q;
     if (error) return json({ error: error.message }, 500);
 
+    // skip ones already analyzed AFTER last interaction (no new info)
+    const targets = (cust ?? []).filter((c: any) => {
+      if (!onlyStale || customerIds?.length) return true;
+      if (!c.last_analyzed_at) return true;
+      if (!c.last_interaction) return false;
+      return new Date(c.last_interaction) > new Date(c.last_analyzed_at);
+    });
+
     const token = await getPageToken(sb);
     const pageId = await getPageId(sb);
     if (!token || !pageId) return json({ error: "FB Page not configured" }, 400);
 
-    const out = { processed: 0, ordered: 0, potential: 0, not_potential: 0, intake: 0, errors: [] as string[] };
-    for (const c of cust ?? []) {
+    const out: Record<string, number> & { processed: number; skipped: number; errors: string[] } = {
+      processed: 0, skipped: ((cust?.length ?? 0) - targets.length),
+      ordered: 0, hot_lead: 0, potential: 0, info_seeker: 0, not_interested: 0, intake: 0, errors: [],
+    };
+    for (const c of targets) {
       try {
         const msgs = await fetchMessagesForPsid(pageId, token, c.fb_psid, c.platform);
         const r = await classifyWithAI(c.name, msgs);
-        await sb.from("customers").update({ lead_status: r.status, notes: r.reason }).eq("id", c.id);
-        (out as any)[r.status] = ((out as any)[r.status] ?? 0) + 1;
+        const newStatus = CATEGORIES.includes(r.status) ? r.status : "intake";
+        const updates: any = {
+          lead_status: newStatus,
+          ai_reason: r.reason,
+          last_analyzed_at: new Date().toISOString(),
+        };
+        await sb.from("customers").update(updates).eq("id", c.id);
+        // Log explicit AI source if status changed (trigger logs generic; we add a richer one here)
+        if (newStatus !== c.lead_status) {
+          await sb.from("lead_status_history").insert({
+            customer_id: c.id, from_status: c.lead_status, to_status: newStatus, source: "ai", reason: r.reason,
+          });
+        }
+        out[newStatus] = (out[newStatus] ?? 0) + 1;
         out.processed++;
       } catch (e) {
         out.errors.push(`${c.fb_psid}: ${(e as Error).message}`);
