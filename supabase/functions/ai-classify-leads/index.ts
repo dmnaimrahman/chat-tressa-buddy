@@ -61,14 +61,17 @@ async function classifyWithAI(name: string | null, msgs: { from: string; text: s
   const sys = `You analyse Facebook/Instagram Page chats (Bangla & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY via the tool call.
 
 STRICT RULES:
-- "ordered": ONLY if the PAGE explicitly confirms the order (e.g. "your order is confirmed", "অর্ডার কনফার্ম হয়েছে", "order placed", tracking/invoice id sent) OR the customer confirms payment was completed. Customer just sharing name/address/phone is NOT "ordered".
-- "hot_lead": Customer SHARED order details (name, address, phone, size, qty, product pick) but NO confirmation message from the Page yet. This is the default when buyer info is given but order not yet confirmed.
+- "ordered": Mark as ordered if ANY of these are true:
+   (a) The PAGE explicitly confirms ("your order is confirmed", "অর্ডার কনফার্ম", "order placed", invoice/tracking id sent), OR
+   (b) The customer shared a bKash / Nagad / Rocket payment trxID or last-4 digits of the sender number AS PROOF OF ADVANCE PAYMENT (e.g. "bkash last 4: 1234", "nagad theke 500 send korechi, last 4: 5678", "trxID 9A8B7C"), OR
+   (c) The customer confirms payment was completed.
+- "hot_lead": Customer SHARED order details (name, address, phone, size, qty, product pick) but NO payment proof and NO Page confirmation yet.
 - "potential": Clear buying intent without details ("ami nibo", "I will order", "kivabe nibo", "koto").
 - "info_seeker": Only asking price/size/availability/product info, no buying intent.
 - "not_interested": Customer declined ("no", "lagbe na", "thanks not now").
 - "intake": No real conversation — only greeting / sticker / single hi / blank.
 
-When in doubt between "ordered" and "hot_lead", choose "hot_lead". Never mark "ordered" without an explicit confirmation message.`;
+When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
   const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
