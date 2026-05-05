@@ -47,6 +47,8 @@ function rangeStart(v: string) {
 export default function Customers() {
   const [statuses, setStatuses] = useState<LeadStatus[]>([]);
   const [time, setTime] = useState("all");
+  const [customFrom, setCustomFrom] = useState<string>("");
+  const [customTo, setCustomTo] = useState<string>("");
   const [windowFilter, setWindowFilter] = useState<"all" | "active" | "expired">("all");
   const [otnFilter, setOtnFilter] = useState<"all" | "yes" | "no">("all");
   const [platformFilter, setPlatformFilter] = useState<"all" | "facebook" | "instagram">("all");
@@ -57,14 +59,28 @@ export default function Customers() {
   const [page, setPage] = useState(0);
   const [total, setTotal] = useState<number>(0);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [allFilteredSelected, setAllFilteredSelected] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [bulkMsgOpen, setBulkMsgOpen] = useState(false);
+  const [bulkMsgText, setBulkMsgText] = useState("");
+  const [bulkCampaignName, setBulkCampaignName] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+
+  function applyDateFilter(q: any) {
+    if (time === "custom") {
+      if (customFrom) q = q.gte("last_interaction", new Date(customFrom).toISOString());
+      if (customTo) q = q.lte("last_interaction", new Date(customTo + "T23:59:59").toISOString());
+    } else {
+      const start = rangeStart(time);
+      if (start) q = q.gte("last_interaction", start);
+    }
+    return q;
+  }
 
   function buildQuery(forCount = false) {
     let q = supabase.from("customers").select(forCount ? "*" : "*", forCount ? { count: "exact", head: true } : { count: "exact" });
     if (statuses.length) q = q.in("lead_status", statuses);
-    const start = rangeStart(time);
-    if (start) q = q.gte("last_interaction", start);
+    q = applyDateFilter(q);
     if (windowFilter === "active") q = q.gt("window_expires_at", new Date().toISOString());
     if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
     if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
@@ -89,7 +105,7 @@ export default function Customers() {
     q = q.order("last_interaction", { ascending: false }).range(from, to);
     const { data, error, count } = await q;
     if (error) toast.error(error.message);
-    const priority: Record<string, number> = { ordered: 0, potential: 1, booked: 2, qualified: 3, converted: 4, intake: 5, not_potential: 6, inactive: 7 };
+    const priority: Record<string, number> = { ordered: 0, hot_lead: 1, potential: 2, info_seeker: 3, booked: 4, qualified: 5, converted: 6, intake: 7, not_interested: 8, not_potential: 9, inactive: 10 };
     const sorted = (data ?? []).slice().sort((a: any, b: any) => {
       const pa = priority[a.lead_status] ?? 99;
       const pb = priority[b.lead_status] ?? 99;
@@ -102,27 +118,68 @@ export default function Customers() {
     setLoading(false);
   }
 
-  useEffect(() => { loadCounts(); }, []);
-  useEffect(() => { loadPage(0); /* eslint-disable-next-line */ }, [statuses, time, windowFilter, otnFilter, platformFilter, pageSize]);
+  useEffect(() => { loadCounts(); const t = setInterval(loadCounts, 30000); return () => clearInterval(t); }, []);
+  useEffect(() => { loadPage(0); setAllFilteredSelected(false); /* eslint-disable-next-line */ }, [statuses, time, customFrom, customTo, windowFilter, otnFilter, platformFilter, pageSize]);
 
   const matchedCount = total;
 
   const selectedIds = useMemo(() => Object.keys(selected).filter((k) => selected[k]), [selected]);
+  const effectiveCount = allFilteredSelected ? total : selectedIds.length;
+
+  async function getEffectiveIds(): Promise<string[]> {
+    if (!allFilteredSelected) return selectedIds;
+    let q = supabase.from("customers").select("id");
+    if (statuses.length) q = q.in("lead_status", statuses);
+    q = applyDateFilter(q);
+    if (windowFilter === "active") q = q.gt("window_expires_at", new Date().toISOString());
+    if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
+    if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
+    if (otnFilter === "no") q = q.eq("opted_in_otn", false);
+    if (platformFilter !== "all") q = q.eq("platform", platformFilter);
+    const { data } = await q.limit(10000);
+    return (data ?? []).map((r: any) => r.id);
+  }
 
   async function bulkSetStatus(s: LeadStatus) {
-    if (!selectedIds.length) return;
-    const { error } = await supabase.from("customers").update({ lead_status: s }).in("id", selectedIds);
+    const ids = await getEffectiveIds();
+    if (!ids.length) return;
+    const { error } = await supabase.from("customers").update({ lead_status: s }).in("id", ids);
     if (error) return toast.error(error.message);
-    toast.success(`Updated ${selectedIds.length} customers`);
-    setSelected({});
+    toast.success(`Updated ${ids.length} customers`);
+    setSelected({}); setAllFilteredSelected(false);
     loadPage(0); loadCounts();
+  }
+
+  async function sendBulkMessage() {
+    if (!bulkMsgText.trim()) return toast.error("Message text required");
+    const ids = await getEffectiveIds();
+    if (!ids.length) return toast.error("No recipients");
+    const t = toast.loading(`Creating campaign for ${ids.length} users…`);
+    const { data: camp, error: ce } = await supabase.from("campaigns").insert({
+      name: bulkCampaignName || `Bulk ${new Date().toISOString().slice(0,16)}`,
+      message_text: bulkMsgText,
+      msg_type: "RESPONSE",
+      status: "scheduled",
+      scheduled_at: new Date().toISOString(),
+      total_recipients: ids.length,
+    }).select().single();
+    if (ce || !camp) { toast.dismiss(t); return toast.error(ce?.message ?? "campaign create failed"); }
+    const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
+    for (let i = 0; i < recRows.length; i += 500) {
+      await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+    }
+    await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+    toast.dismiss(t);
+    toast.success(`Queued ${ids.length} recipients`);
+    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName("");
+    setSelected({}); setAllFilteredSelected(false);
   }
 
   function exportSelected() {
     const list = rows.filter((r) => selectedIds.includes(r.id));
     if (!list.length) return toast.error("Select rows first");
     downloadCsv("customers.csv", list.map((c) => ({
-      fb_psid: c.fb_psid, name: c.name, lead_status: c.lead_status,
+      fb_psid: c.fb_psid, name: c.name, lead_status: c.lead_status, platform: c.platform,
       last_interaction: c.last_interaction, window_expires_at: c.window_expires_at,
       opted_in_otn: c.opted_in_otn, tags: c.tags?.join("|") ?? "",
     })));
@@ -139,7 +196,7 @@ export default function Customers() {
         const payload = rows.map((r) => ({
           fb_psid: String(r.fb_psid).trim(),
           name: r.name || null,
-          lead_status: LEAD_STATUSES.includes(r.lead_status) ? r.lead_status : "intake",
+          lead_status: (LEAD_STATUSES as readonly string[]).includes(r.lead_status) ? r.lead_status : "intake",
           first_interaction: r.first_interaction || null,
           last_interaction: r.last_interaction || null,
         }));
@@ -172,16 +229,16 @@ export default function Customers() {
           </Button>
           <Button variant="outline" onClick={async () => {
             const ids = selectedIds.length ? selectedIds : undefined;
-            const t = toast.loading(ids ? `AI classifying ${ids.length}…` : "AI classifying intake leads…");
+            const t = toast.loading(ids ? `AI analyzing ${ids.length}…` : "AI analyzing stale chats…");
             const { data, error } = await supabase.functions.invoke("ai-classify-leads", {
-              body: ids ? { customer_ids: ids } : { only_intake: true, limit: 50 },
+              body: ids ? { customer_ids: ids } : { only_stale: true, limit: 50 },
             });
             toast.dismiss(t);
             if (error || data?.error) return toast.error(error?.message || data?.error);
-            toast.success(`AI: ${data.ordered} ordered, ${data.potential} potential, ${data.not_potential} not, ${data.intake} intake`);
+            toast.success(`AI processed ${data.processed} (skipped ${data.skipped ?? 0})`);
             loadPage(0); loadCounts();
           }}>
-            <Sparkles className="h-4 w-4 mr-1.5" /> AI Classify
+            <Sparkles className="h-4 w-4 mr-1.5" /> AI Analyze
           </Button>
           <Button variant="outline" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4 mr-1.5" /> Import CSV</Button>
           <Button variant="outline" onClick={exportSelected} disabled={!selectedIds.length}><Download className="h-4 w-4 mr-1.5" /> Export</Button>
