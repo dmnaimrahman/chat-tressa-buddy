@@ -511,6 +511,51 @@ export default function Customers() {
         </div>
       </div>
 
+      <Dialog open={otnReqOpen} onOpenChange={setOtnReqOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Confirm OTN opt-in request</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div>
+              <Label className="text-xs">Title (max 65 chars) — shown on the opt-in card</Label>
+              <Input
+                value={otnReqTitle}
+                maxLength={65}
+                onChange={(e) => setOtnReqTitle(e.target.value)}
+              />
+              <div className="text-[11px] text-muted-foreground mt-1">{otnReqTitle.length}/65</div>
+            </div>
+
+            <div className="rounded-lg border bg-muted/40 p-4">
+              <div className="text-xs uppercase text-muted-foreground mb-2">Preview (Messenger card)</div>
+              <div className="rounded-md border bg-background p-3 max-w-sm">
+                <div className="flex items-start gap-2">
+                  <BellRing className="h-5 w-5 mt-0.5 text-primary shrink-0" />
+                  <div className="text-sm font-medium leading-snug">{otnReqTitle || "Get notified about new offers & updates"}</div>
+                </div>
+                <Button size="sm" className="mt-3 w-full" disabled>Notify Me</Button>
+              </div>
+              <div className="text-[11px] text-muted-foreground mt-2">
+                Customer taps "Notify Me" → we receive a one-time notification token, then can send 1 follow-up message any time within 1 year.
+              </div>
+            </div>
+
+            <div className="text-sm text-muted-foreground">
+              Selected: <b>{effectiveCount}</b> · Eligible (active 24h window & not already opted-in):{" "}
+              <b>{otnReqEligible === null ? "checking…" : otnReqEligible}</b>
+              {otnReqEligible !== null && otnReqEligible < effectiveCount && (
+                <div className="text-xs mt-1">{effectiveCount - otnReqEligible} will be skipped automatically.</div>
+              )}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOtnReqOpen(false)}>Cancel</Button>
+            <Button onClick={confirmSendOtnRequest} disabled={otnReqSubmitting || otnReqEligible === 0}>
+              {otnReqSubmitting ? "Queuing…" : `Send to ${otnReqEligible ?? "…"} customers`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(page); loadCounts(); }} />
     </div>
   );
