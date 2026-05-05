@@ -270,11 +270,23 @@ export default function Customers() {
 
           <Card>
             <CardHeader className="pb-2"><CardTitle className="text-sm">Last Interaction</CardTitle></CardHeader>
-            <CardContent>
+            <CardContent className="space-y-2">
               <Select value={time} onValueChange={setTime}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>{TIME_RANGES.map((r) => <SelectItem key={r.v} value={r.v}>{r.l}</SelectItem>)}</SelectContent>
               </Select>
+              {time === "custom" && (
+                <div className="space-y-2">
+                  <div>
+                    <Label className="text-xs">From</Label>
+                    <Input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
+                  </div>
+                  <div>
+                    <Label className="text-xs">To</Label>
+                    <Input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
 
