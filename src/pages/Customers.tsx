@@ -178,6 +178,12 @@ export default function Customers() {
     const recRows = ids.map((cid) => ({ campaign_id: camp.id, customer_id: cid, status: "pending" }));
     for (let i = 0; i < recRows.length; i += 500) {
       await supabase.from("campaign_recipients").insert(recRows.slice(i, i + 500));
+    }
+    await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
+    toast.dismiss(t);
+    toast.success(`Queued ${ids.length} recipients`);
+    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName("");
+    setSelected({}); setAllFilteredSelected(false);
   }
 
   async function sendBulkOtnRequest() {
@@ -200,12 +206,6 @@ export default function Customers() {
     }
     toast.dismiss(t);
     toast.success(`Queued OTN request for ${ids.length} customers`);
-    setSelected({}); setAllFilteredSelected(false);
-  }
-    await supabase.from("customers").update({ last_campaign_id: camp.id }).in("id", ids);
-    toast.dismiss(t);
-    toast.success(`Queued ${ids.length} recipients`);
-    setBulkMsgOpen(false); setBulkMsgText(""); setBulkCampaignName("");
     setSelected({}); setAllFilteredSelected(false);
   }
 
