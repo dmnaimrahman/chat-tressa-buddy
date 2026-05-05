@@ -629,6 +629,64 @@ export default function Customers() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={expiredOpen} onOpenChange={setExpiredOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader><DialogTitle>Reach Expired Customers (outside 24h window)</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <div className="rounded-md border border-status-failed/40 bg-status-failed/5 p-3 text-xs space-y-1.5">
+              <div className="font-semibold text-status-failed">⚠️ Use carefully — Meta Policy Guidelines</div>
+              <ul className="list-disc pl-4 space-y-1 text-muted-foreground">
+                <li><b>OTN (One-Time Notification)</b>: Only customers who tapped "Notify Me" earlier. Each token = exactly 1 message, valid 1 year. Token is consumed after sending.</li>
+                <li><b>POST_PURCHASE_UPDATE tag</b>: Only for confirmed orders — shipping updates, delivery, receipts. Promotional content = Page ban risk.</li>
+                <li><b>CONFIRMED_EVENT_UPDATE tag</b>: Only for booked appointments / events the customer confirmed (reminders, changes).</li>
+                <li>❌ <b>Never</b> use tags for promotions, sales, discounts, generic re-engagement — Meta will restrict the Page.</li>
+                <li>Keep messages relevant, transactional, and personal. Don't spam the same audience.</li>
+              </ul>
+            </div>
+
+            <div>
+              <Label className="text-xs">Sending policy</Label>
+              <Select value={expiredPolicy} onValueChange={(v) => { setExpiredPolicy(v as any); setExpiredEligible(null); setTimeout(openExpiredDialog, 0); }}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="otn">OTN — One-Time Notification (uses opt-in token)</SelectItem>
+                  <SelectItem value="tag_post_purchase">POST_PURCHASE_UPDATE (orders only)</SelectItem>
+                  <SelectItem value="tag_confirmed_event">CONFIRMED_EVENT_UPDATE (bookings only)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div>
+              <Label className="text-xs">Message</Label>
+              <Textarea rows={4} value={expiredText} onChange={(e) => setExpiredText(e.target.value)} placeholder={
+                expiredPolicy === "otn" ? "Your offer/update message…"
+                : expiredPolicy === "tag_post_purchase" ? "e.g. Your order #1234 has shipped, tracking: …"
+                : "e.g. Reminder: your booking is tomorrow at 5pm"
+              } />
+            </div>
+
+            <div className="text-sm text-muted-foreground">
+              Selected: <b>{effectiveCount}</b> · Eligible for <b>{expiredPolicy}</b>:{" "}
+              <b>{expiredEligible === null ? "checking…" : expiredEligible}</b>
+              {expiredEligible !== null && expiredEligible < effectiveCount && (
+                <div className="text-xs mt-1">{effectiveCount - expiredEligible} will be skipped automatically.</div>
+              )}
+            </div>
+
+            <label className="flex items-start gap-2 text-xs cursor-pointer">
+              <Checkbox checked={expiredAck} onCheckedChange={(v) => setExpiredAck(!!v)} className="mt-0.5" />
+              <span>I confirm this message complies with Meta's policy for the selected channel and is not promotional spam.</span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExpiredOpen(false)}>Cancel</Button>
+            <Button onClick={confirmSendExpired} disabled={expiredSubmitting || !expiredAck || expiredEligible === 0}>
+              {expiredSubmitting ? "Queuing…" : `Send to ${expiredEligible ?? "…"} customers`}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <CustomerDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => { loadPage(page); loadCounts(); }} />
     </div>
   );
