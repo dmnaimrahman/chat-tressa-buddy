@@ -99,9 +99,14 @@ Deno.serve(async (req) => {
           skipped++;
           continue;
         }
-      } else if (c.msg_type === "otn") {
-        if (!cust.opted_in_otn || !cust.otn_token) {
-          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "no_otn" }).eq("id", r.id);
+      } else if (c.msg_type === "otn_request") {
+        if (!cust.window_expires_at || new Date(cust.window_expires_at).getTime() < Date.now()) {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "24h_expired" }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+        if (cust.opted_in_otn && cust.otn_token) {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "already_opted_in" }).eq("id", r.id);
           skipped++;
           continue;
         }
