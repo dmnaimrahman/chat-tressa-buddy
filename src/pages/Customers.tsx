@@ -312,6 +312,8 @@ export default function Customers() {
       setExpiredSubmitting(false);
     }
   }
+
+  function exportSelected() {
     const list = rows.filter((r) => selectedIds.includes(r.id));
     if (!list.length) return toast.error("Select rows first");
     downloadCsv("customers.csv", list.map((c) => ({
