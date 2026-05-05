@@ -520,10 +520,16 @@ export default function Customers() {
                           {bulkMsgText}
                         </div>
                       )}
+                      <label className="flex items-start gap-2 text-xs cursor-pointer rounded-md border bg-muted/30 p-2">
+                        <Checkbox checked={bulkTestMode} onCheckedChange={(v) => setBulkTestMode(!!v)} className="mt-0.5" />
+                        <span><b>Test send</b> — only send to the first 3 recipients to verify the message before the full blast.</span>
+                      </label>
                     </div>
                     <DialogFooter>
                       <Button variant="outline" onClick={() => setBulkMsgOpen(false)}>Cancel</Button>
-                      <Button onClick={sendBulkMessage}>Queue Campaign</Button>
+                      <Button onClick={sendBulkMessage}>
+                        {bulkTestMode ? `Send Test (3)` : `Send to ${effectiveCount}`}
+                      </Button>
                     </DialogFooter>
                   </DialogContent>
                 </Dialog>
