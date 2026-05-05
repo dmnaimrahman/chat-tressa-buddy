@@ -97,10 +97,14 @@ export default function Customers() {
   }
 
   async function loadCounts() {
-    const { data } = await supabase.from("customers").select("lead_status");
+    // Use head:true count per status (avoids the 1000-row default limit)
+    const results = await Promise.all(
+      LEAD_STATUSES.map((s) =>
+        supabase.from("customers").select("*", { count: "exact", head: true }).eq("lead_status", s)
+      )
+    );
     const c: Record<string, number> = {};
-    LEAD_STATUSES.forEach((s) => (c[s] = 0));
-    (data ?? []).forEach((r: any) => { c[r.lead_status] = (c[r.lead_status] ?? 0) + 1; });
+    LEAD_STATUSES.forEach((s, i) => { c[s] = results[i].count ?? 0; });
     setCounts(c);
   }
 
