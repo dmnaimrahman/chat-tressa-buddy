@@ -1,0 +1,2 @@
+ALTER TABLE public.campaigns DROP CONSTRAINT IF EXISTS campaigns_msg_type_check;
+ALTER TABLE public.campaigns ADD CONSTRAINT campaigns_msg_type_check CHECK (msg_type = ANY (ARRAY['24h_window','otn','otn_request','tag_post_purchase','tag_confirmed_event','RESPONSE']));
