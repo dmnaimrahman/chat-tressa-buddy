@@ -72,11 +72,24 @@ STRICT RULES:
 - "intake": No real conversation — only greeting / sticker / single hi / blank.
 
 When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
-  const resp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+  const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY");
+  const useOpenRouter = !!OPENROUTER_API_KEY;
+  const endpoint = useOpenRouter
+    ? "https://openrouter.ai/api/v1/chat/completions"
+    : "https://ai.gateway.lovable.dev/v1/chat/completions";
+  const apiKey = useOpenRouter ? OPENROUTER_API_KEY : LOVABLE_API_KEY;
+  const model = useOpenRouter ? "google/gemini-2.5-flash" : "google/gemini-2.5-flash";
+
+  async function doCall(url: string, key: string, mdl: string) {
+    return fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${LOVABLE_API_KEY}`, "Content-Type": "application/json" },
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+      ...(url.includes("openrouter.ai") ? { "HTTP-Referer": "https://lovable.dev", "X-Title": "Lead Classifier" } : {}),
+    },
     body: JSON.stringify({
-      model: "google/gemini-2.5-flash",
+      model: mdl,
       messages: [
         { role: "system", content: sys },
         { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
@@ -99,7 +112,14 @@ When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-di
       }],
       tool_choice: { type: "function", function: { name: "set_lead_status" } },
     }),
-  });
+    });
+  }
+
+  let resp = await doCall(endpoint, apiKey!, model);
+  if (useOpenRouter && !resp.ok && LOVABLE_API_KEY) {
+    console.log(`OpenRouter failed (${resp.status}), falling back to Lovable AI`);
+    resp = await doCall("https://ai.gateway.lovable.dev/v1/chat/completions", LOVABLE_API_KEY, "google/gemini-2.5-flash");
+  }
   if (resp.status === 429) throw new Error("rate_limited");
   if (resp.status === 402) throw new Error("ai_credits_exhausted");
   if (!resp.ok) throw new Error(`AI ${resp.status}: ${await resp.text()}`);
