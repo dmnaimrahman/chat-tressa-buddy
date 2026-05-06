@@ -112,7 +112,14 @@ When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-di
       }],
       tool_choice: { type: "function", function: { name: "set_lead_status" } },
     }),
-  });
+    });
+  }
+
+  let resp = await doCall(endpoint, apiKey!, model);
+  if (useOpenRouter && !resp.ok && LOVABLE_API_KEY) {
+    console.log(`OpenRouter failed (${resp.status}), falling back to Lovable AI`);
+    resp = await doCall("https://ai.gateway.lovable.dev/v1/chat/completions", LOVABLE_API_KEY, "google/gemini-2.5-flash");
+  }
   if (resp.status === 429) throw new Error("rate_limited");
   if (resp.status === 402) throw new Error("ai_credits_exhausted");
   if (!resp.ok) throw new Error(`AI ${resp.status}: ${await resp.text()}`);
