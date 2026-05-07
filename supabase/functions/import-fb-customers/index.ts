@@ -153,17 +153,21 @@ Deno.serve(async (req) => {
       const { error } = await sb.from("customers").insert(chunk);
       if (error) results.errors.push(`insert: ${error.message}`);
     }
-    // Update existing in parallel batches (don't touch first_interaction)
-    await Promise.all(
-      existingOnes.map((c) =>
-        sb.from("customers").update({
-          name: c.name,
-          platform: c.platform,
-          last_interaction: c.updated_time,
-          window_expires_at: win(c.updated_time),
-        }).eq("fb_psid", c.psid),
-      ),
-    );
+    // Update existing in small concurrent batches to avoid 150s timeout / connection storm
+    const UPDATE_CONCURRENCY = 20;
+    for (let i = 0; i < existingOnes.length; i += UPDATE_CONCURRENCY) {
+      const slice = existingOnes.slice(i, i + UPDATE_CONCURRENCY);
+      await Promise.all(
+        slice.map((c) =>
+          sb.from("customers").update({
+            name: c.name,
+            platform: c.platform,
+            last_interaction: c.updated_time,
+            window_expires_at: win(c.updated_time),
+          }).eq("fb_psid", c.psid),
+        ),
+      );
+    }
     results.inserted = newOnes.length;
     results.updated = existingOnes.length;
 
