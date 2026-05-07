@@ -72,13 +72,21 @@ STRICT RULES:
 - "intake": No real conversation — only greeting / sticker / single hi / blank.
 
 When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
+  const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
   const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY");
-  const useOpenRouter = !!OPENROUTER_API_KEY;
-  const endpoint = useOpenRouter
+  // Priority: Gemini direct > OpenRouter > Lovable AI
+  const useGemini = !!GEMINI_API_KEY;
+  const useOpenRouter = !useGemini && !!OPENROUTER_API_KEY;
+  const endpoint = useGemini
+    ? "https://generativelanguage.openai.gateway.dev/v1beta/openai/chat/completions"
+    : useOpenRouter
     ? "https://openrouter.ai/api/v1/chat/completions"
     : "https://ai.gateway.lovable.dev/v1/chat/completions";
-  const apiKey = useOpenRouter ? OPENROUTER_API_KEY : LOVABLE_API_KEY;
-  const model = useOpenRouter ? "google/gemini-2.5-flash" : "google/gemini-2.5-flash";
+  // Gemini OpenAI-compatible endpoint
+  const geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+  const apiKey = useGemini ? GEMINI_API_KEY : useOpenRouter ? OPENROUTER_API_KEY : LOVABLE_API_KEY;
+  const model = "google/gemini-2.5-flash";
+  const geminiModel = "gemini-2.5-flash";
 
   async function doCall(url: string, key: string, mdl: string) {
     return fetch(url, {
