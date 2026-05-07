@@ -123,9 +123,13 @@ When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-di
     });
   }
 
-  let resp = await doCall(endpoint, apiKey!, model);
-  if (useOpenRouter && !resp.ok && LOVABLE_API_KEY) {
-    console.log(`OpenRouter failed (${resp.status}), falling back to Lovable AI`);
+  let resp = await doCall(useGemini ? geminiEndpoint : endpoint, apiKey!, useGemini ? geminiModel : model);
+  if (useGemini && !resp.ok && OPENROUTER_API_KEY) {
+    console.log(`Gemini failed (${resp.status}), falling back to OpenRouter`);
+    resp = await doCall("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "google/gemini-2.5-flash");
+  }
+  if (!resp.ok && LOVABLE_API_KEY && (useGemini || useOpenRouter)) {
+    console.log(`Provider failed (${resp.status}), falling back to Lovable AI`);
     resp = await doCall("https://ai.gateway.lovable.dev/v1/chat/completions", LOVABLE_API_KEY, "google/gemini-2.5-flash");
   }
   if (resp.status === 429) throw new Error("rate_limited");
