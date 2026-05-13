@@ -22,6 +22,7 @@ export type Database = {
           fb_secrets_updated_at: string | null
           id: string
           sandbox_mode: boolean
+          system_shutdown: boolean
           updated_at: string
           webhook_verify_token: string | null
         }
@@ -32,6 +33,7 @@ export type Database = {
           fb_secrets_updated_at?: string | null
           id?: string
           sandbox_mode?: boolean
+          system_shutdown?: boolean
           updated_at?: string
           webhook_verify_token?: string | null
         }
@@ -42,6 +44,7 @@ export type Database = {
           fb_secrets_updated_at?: string | null
           id?: string
           sandbox_mode?: boolean
+          system_shutdown?: boolean
           updated_at?: string
           webhook_verify_token?: string | null
         }
@@ -336,6 +339,7 @@ export type Database = {
         Returns: boolean
       }
       is_current_user_admin: { Args: never; Returns: boolean }
+      is_system_shutdown: { Args: never; Returns: boolean }
     }
     Enums: {
       app_role: "admin"
