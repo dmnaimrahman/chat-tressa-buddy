@@ -144,6 +144,13 @@ When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-di
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
+    const sb = createClient(SUPABASE_URL, SERVICE);
+    // Check system shutdown
+    const { data: shutdownCfg } = await sb.from("app_config").select("system_shutdown").limit(1).maybeSingle();
+    if (shutdownCfg?.system_shutdown) {
+      return json({ ok: true, status: "shutdown", message: "System is shutdown. AI classification paused." });
+    }
+
     const auth = req.headers.get("Authorization") ?? "";
     const bearer = auth.replace(/^Bearer\s+/i, "");
     const cronSecret = Deno.env.get("CRON_SECRET");
