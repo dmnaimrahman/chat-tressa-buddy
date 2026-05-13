@@ -46,7 +46,12 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const sb = createClient(SUPABASE_URL, SERVICE_KEY);
 
-  const { data: cfg } = await sb.from("app_config").select("sandbox_mode").limit(1).maybeSingle();
+  const { data: cfg } = await sb.from("app_config").select("sandbox_mode, system_shutdown").limit(1).maybeSingle();
+  if (cfg?.system_shutdown) {
+    return new Response(JSON.stringify({ ok: true, status: "shutdown", message: "System is shutdown. Campaigns paused." }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
   const sandbox = cfg?.sandbox_mode ?? true;
 
   // Activate scheduled campaigns whose time has come
