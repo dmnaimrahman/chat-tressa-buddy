@@ -50,6 +50,9 @@ Deno.serve(async (req) => {
     }
 
     const sb = createClient(SUPABASE_URL, SERVICE_KEY);
+    // Check shutdown flag — if shutdown, ack 200 to FB but don't process
+    const { data: shutdownCfg } = await sb.from("app_config").select("system_shutdown").limit(1).maybeSingle();
+    const isShutdown = shutdownCfg?.system_shutdown === true;
     try {
       const body = JSON.parse(raw);
       for (const entry of body.entry ?? []) {
@@ -88,7 +91,7 @@ Deno.serve(async (req) => {
               fb_message_id: ev.message.mid,
             });
             // Fire-and-forget AI reanalysis for this customer on new inbound message
-            if (cust?.id) {
+            if (cust?.id && !isShutdown) {
               const cronSecret = Deno.env.get("CRON_SECRET");
               if (cronSecret) {
                 fetch(`${SUPABASE_URL}/functions/v1/ai-classify-leads`, {
