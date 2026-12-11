@@ -166,6 +166,8 @@ export type Database = {
       }
       customers: {
         Row: {
+          ad_referral_id: string | null
+          ad_window_expires_at: string | null
           ai_reason: string | null
           created_at: string
           fb_psid: string
@@ -176,6 +178,8 @@ export type Database = {
           last_interaction: string | null
           last_message_sent_at: string | null
           lead_status: string
+          marketing_optin_expires_at: string | null
+          marketing_optin_token: string | null
           name: string | null
           notes: string | null
           opted_in_otn: boolean
@@ -185,6 +189,8 @@ export type Database = {
           window_expires_at: string | null
         }
         Insert: {
+          ad_referral_id?: string | null
+          ad_window_expires_at?: string | null
           ai_reason?: string | null
           created_at?: string
           fb_psid: string
@@ -195,6 +201,8 @@ export type Database = {
           last_interaction?: string | null
           last_message_sent_at?: string | null
           lead_status?: string
+          marketing_optin_expires_at?: string | null
+          marketing_optin_token?: string | null
           name?: string | null
           notes?: string | null
           opted_in_otn?: boolean
@@ -204,6 +212,8 @@ export type Database = {
           window_expires_at?: string | null
         }
         Update: {
+          ad_referral_id?: string | null
+          ad_window_expires_at?: string | null
           ai_reason?: string | null
           created_at?: string
           fb_psid?: string
@@ -214,6 +224,8 @@ export type Database = {
           last_interaction?: string | null
           last_message_sent_at?: string | null
           lead_status?: string
+          marketing_optin_expires_at?: string | null
+          marketing_optin_token?: string | null
           name?: string | null
           notes?: string | null
           opted_in_otn?: boolean

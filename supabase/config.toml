@@ -2,3 +2,15 @@ project_id = "oruagjdhyaudlzneyrac"
 
 [functions.fb-webhook]
 verify_jwt = false
+
+[functions.health-ping]
+verify_jwt = false
+
+[functions.campaign-runner]
+verify_jwt = false
+
+[functions.import-fb-customers]
+verify_jwt = false
+
+[functions.ai-classify-leads]
+verify_jwt = false

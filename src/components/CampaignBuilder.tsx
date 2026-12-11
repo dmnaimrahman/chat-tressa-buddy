@@ -17,10 +17,11 @@ import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
 
 const MSG_TYPES = [
-  { v: "24h_window", l: "24h Window", d: "Send only to customers who messaged your page in the last 24h. Safest, fully compliant." },
-  { v: "otn", l: "One-Time Notification", d: "Send a single non-promotional update to customers who opted in." },
-  { v: "tag_post_purchase", l: "Post Purchase Update (Tag)", d: "ONLY for actual order updates. Promotional use violates Facebook policy." },
-  { v: "tag_confirmed_event", l: "Confirmed Event Update (Tag)", d: "ONLY for confirmed event updates. Promotional use violates Facebook policy." },
+  { v: "24h_window", l: "24h Standard Window (Free)", d: "Send to customers who messaged within 24h. Promotional follow-ups allowed & 100% Meta-compliant." },
+  { v: "ad_7d_window", l: "7-Day Ad Lead Window (Free, Meta Ads)", d: "Send promotional follow-ups up to 7 days to customers who messaged via Click-to-Messenger / Click-to-IG Ads." },
+  { v: "marketing_optin", l: "Marketing Messages / Opt-In Notification", d: "Send to customers who tapped 'Notify Me' / Marketing Messages opt-in (15–30+ day follow-ups)." },
+  { v: "tag_post_purchase", l: "Post Purchase Update (Ordered Only)", d: "STRICTLY for confirmed 'Ordered' customers (invoice/shipping/tracking). Non-ordered leads are auto-skipped." },
+  { v: "tag_confirmed_event", l: "Confirmed Event Update (Tag)", d: "ONLY for confirmed event/booking updates. Promotional use violates Meta policy." },
 ];
 
 const TIME_RANGES = [
@@ -67,6 +68,7 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
 
   const [matchCount, setMatchCount] = useState(0);
   const [activeWindowCount, setActiveWindowCount] = useState(0);
+  const [adWindowCount, setAdWindowCount] = useState(0);
   const [optedInCount, setOptedInCount] = useState(0);
   const [skippedRecent, setSkippedRecent] = useState(0);
   const [breakdown, setBreakdown] = useState<{ name: string; value: number; key: string }[]>([]);
@@ -83,7 +85,7 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
     if (!open || step < 2) return;
     let cancel = false;
     (async () => {
-      let q = supabase.from("customers").select("id, lead_status, window_expires_at, opted_in_otn");
+      let q = supabase.from("customers").select("id, lead_status, window_expires_at, ad_window_expires_at, opted_in_otn, marketing_optin_token");
       if (leadStatuses.length) q = q.in("lead_status", leadStatuses);
       const start = rangeStart(time, from);
       if (start) q = q.gte("last_interaction", start);
@@ -104,7 +106,8 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
       setMatchCount(matched.length);
       setSkippedRecent(skipped);
       setActiveWindowCount(matched.filter((m) => m.window_expires_at && new Date(m.window_expires_at).getTime() > now).length);
-      setOptedInCount(matched.filter((m) => m.opted_in_otn).length);
+      setAdWindowCount(matched.filter((m) => (m.ad_window_expires_at && new Date(m.ad_window_expires_at).getTime() > now) || (m.window_expires_at && new Date(m.window_expires_at).getTime() > now)).length);
+      setOptedInCount(matched.filter((m) => m.opted_in_otn || !!m.marketing_optin_token).length);
       const counts: Record<string, number> = {};
       LEAD_STATUSES.forEach((k) => (counts[k] = 0));
       matched.forEach((m) => { counts[m.lead_status] = (counts[m.lead_status] ?? 0) + 1; });
@@ -130,11 +133,14 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
     if (msgType === "24h_window") {
       checks.push({ label: `24h window compliance (${activeWindowCount} of ${matchCount} have an active window)`, ok: activeWindowCount > 0 });
     }
-    if (msgType === "otn") {
-      checks.push({ label: `OTN opt-in compliance (${optedInCount} have opted in)`, ok: optedInCount > 0 });
+    if (msgType === "ad_7d_window") {
+      checks.push({ label: `7-day Ad / 24h window compliance (${adWindowCount} of ${matchCount} eligible)`, ok: adWindowCount > 0 });
+    }
+    if (msgType === "otn" || msgType === "marketing_optin") {
+      checks.push({ label: `Marketing / OTN opt-in compliance (${optedInCount} have opted in)`, ok: optedInCount > 0 });
     }
     return checks;
-  }, [name, message, reach, batchSize, interval, msgType, activeWindowCount, matchCount, optedInCount]);
+  }, [name, message, reach, batchSize, interval, msgType, activeWindowCount, adWindowCount, matchCount, optedInCount]);
 
   const allOk = compliance.every((c) => c.ok);
 
@@ -273,7 +279,8 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
             <div className="rounded-lg border p-3 bg-muted/30 text-sm">
               <div><span className="font-semibold">{matchCount}</span> customers match • <span className="text-muted-foreground">{skippedRecent} will be skipped (already received a campaign)</span></div>
               {msgType === "24h_window" && <div className="text-xs text-muted-foreground mt-1">Only <b>{activeWindowCount}</b> of {matchCount} have an active 24h window. Others will be auto-skipped.</div>}
-              {msgType === "otn" && <div className="text-xs text-muted-foreground mt-1"><b>{optedInCount}</b> of {matchCount} have opted in to OTN.</div>}
+              {msgType === "ad_7d_window" && <div className="text-xs text-muted-foreground mt-1"><b>{adWindowCount}</b> of {matchCount} are inside the 7-day Click-to-Messenger/IG Ad window or 24h window.</div>}
+              {(msgType === "otn" || msgType === "marketing_optin") && <div className="text-xs text-muted-foreground mt-1"><b>{optedInCount}</b> of {matchCount} have opted in to notifications.</div>}
             </div>
 
             {breakdown.length > 0 && (

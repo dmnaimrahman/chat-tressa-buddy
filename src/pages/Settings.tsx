@@ -26,8 +26,8 @@ export default function Settings() {
   const [appSecretInput, setAppSecretInput] = useState("");
 
   async function loadCfg() {
-    const { data } = await supabase.from("app_config").select("id, fb_page_id, webhook_verify_token, sandbox_mode").limit(1).maybeSingle();
-    setCfg(data ?? { fb_page_id: "", webhook_verify_token: "", sandbox_mode: true });
+    const { data } = await supabase.from("app_config").select("id, fb_page_id, webhook_verify_token, sandbox_mode, system_shutdown").limit(1).maybeSingle();
+    setCfg(data ?? { fb_page_id: "", webhook_verify_token: "", sandbox_mode: true, system_shutdown: false });
   }
   async function loadAdmins() {
     const { data, error } = await supabase.functions.invoke("list-admins");
@@ -46,6 +46,7 @@ export default function Settings() {
       fb_page_id: cfg.fb_page_id || null,
       webhook_verify_token: cfg.webhook_verify_token || null,
       sandbox_mode: !!cfg.sandbox_mode,
+      system_shutdown: !!cfg.system_shutdown,
       updated_at: new Date().toISOString(),
     };
     let error;
@@ -176,9 +177,16 @@ export default function Settings() {
               <label className="flex items-center justify-between p-3 border rounded-lg">
                 <div>
                   <div className="font-medium text-sm">Sandbox mode</div>
-                  <div className="text-xs text-muted-foreground">When ON, campaigns simulate sends instead of calling Facebook.</div>
+                  <div className="text-xs text-muted-foreground">When ON, campaigns simulate sends instead of calling Facebook/Instagram.</div>
                 </div>
                 <Switch checked={!!cfg.sandbox_mode} onCheckedChange={(v) => setCfg({ ...cfg, sandbox_mode: v })} />
+              </label>
+              <label className="flex items-center justify-between p-3 border rounded-lg border-destructive/30 bg-destructive/5">
+                <div>
+                  <div className="font-medium text-sm">Emergency System Shutdown</div>
+                  <div className="text-xs text-muted-foreground">When ON, all cron syncs, AI lead classification, and campaign batches are paused. Turn OFF to activate automation.</div>
+                </div>
+                <Switch checked={!!cfg.system_shutdown} onCheckedChange={(v) => setCfg({ ...cfg, system_shutdown: v })} />
               </label>
               <div className="flex justify-end">
                 <Button onClick={saveCfg} disabled={busy}>{busy ? "Saving…" : "Save settings"}</Button>

@@ -1,0 +1,25 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Runs every 3 days at 06:00 UTC (12:00 PM Dhaka) to prevent Supabase Free Tier 7-day auto-pause
+    - cron: "0 6 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase Health Endpoint
+        run: |
+          echo "Pinging TRESSA Chat Buddy Supabase Edge Function..."
+          STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "https://oruagjdhyaudlzneyrac.supabase.co/functions/v1/health-ping" || true)
+          echo "health-ping HTTP status: $STATUS"
+          cat /tmp/health.json || true
+          if [ "$STATUS" -ne 200 ]; then
+            echo "Fallback: pinging Supabase REST API..."
+            curl -sf "https://oruagjdhyaudlzneyrac.supabase.co/rest/v1/" \
+              -H "apikey: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ydWFnamRoeWF1ZGx6bmV5cmFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5MDAwODgsImV4cCI6MjA5MzQ3NjA4OH0.dcuUvYXcXifsSa05yjYYsiO0HQqGBceewrMWe84A_GA' }}" \
+              > /dev/null
+          fi
+          echo "Supabase keep-alive completed at $(date -u)"

@@ -1,18 +1,19 @@
-// Facebook Messenger webhook: GET verify, POST events
+// Facebook Messenger & Instagram DM webhook: GET verify, POST events
+// Supports: dynamic app_config secrets, echo filtering, 7-day Click-to-Messenger/IG Ad window tracking,
+// and Marketing Messages / OTN opt-in capture.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { decryptSecret } from "../_shared/fb-crypto.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-hub-signature-256",
 };
 
-const VERIFY_TOKEN = Deno.env.get("WEBHOOK_VERIFY_TOKEN")!;
-const APP_SECRET = Deno.env.get("FB_APP_SECRET")!;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
 async function verifySig(secret: string, body: string, header: string | null) {
-  if (!header) return false;
+  if (!header || !secret) return false;
   const expected = header.replace("sha256=", "");
   const key = await crypto.subtle.importKey(
     "raw",
@@ -26,16 +27,41 @@ async function verifySig(secret: string, body: string, header: string | null) {
   return hex === expected;
 }
 
+async function getWebhookConfig(sb: ReturnType<typeof createClient>) {
+  const { data } = await sb
+    .from("app_config")
+    .select("fb_page_id, webhook_verify_token, fb_app_secret_enc, system_shutdown")
+    .limit(1)
+    .maybeSingle();
+
+  let appSecret = Deno.env.get("FB_APP_SECRET") ?? "";
+  if (data?.fb_app_secret_enc) {
+    try {
+      appSecret = await decryptSecret(data.fb_app_secret_enc);
+    } catch { /* fallback to env */ }
+  }
+  const verifyToken = data?.webhook_verify_token || Deno.env.get("WEBHOOK_VERIFY_TOKEN") || "";
+  const pageId = data?.fb_page_id || Deno.env.get("FB_PAGE_ID") || "";
+  return {
+    appSecret,
+    verifyToken,
+    pageId,
+    isShutdown: data?.system_shutdown === true,
+  };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   const url = new URL(req.url);
+  const sb = createClient(SUPABASE_URL, SERVICE_KEY);
+  const cfg = await getWebhookConfig(sb);
 
   if (req.method === "GET") {
     const mode = url.searchParams.get("hub.mode");
     const token = url.searchParams.get("hub.verify_token");
     const challenge = url.searchParams.get("hub.challenge");
-    if (mode === "subscribe" && token === VERIFY_TOKEN) {
+    if (mode === "subscribe" && cfg.verifyToken && token === cfg.verifyToken) {
       return new Response(challenge ?? "", { status: 200 });
     }
     return new Response("forbidden", { status: 403 });
@@ -43,55 +69,77 @@ Deno.serve(async (req) => {
 
   if (req.method === "POST") {
     const raw = await req.text();
-    const sigOk = await verifySig(APP_SECRET, raw, req.headers.get("x-hub-signature-256"));
+    const sigOk = await verifySig(cfg.appSecret, raw, req.headers.get("x-hub-signature-256"));
     if (!sigOk) {
-      console.warn("Invalid FB signature");
+      console.warn("Invalid FB webhook signature");
       return new Response("ok", { status: 200, headers: corsHeaders });
     }
 
-    const sb = createClient(SUPABASE_URL, SERVICE_KEY);
-    // Check shutdown flag — if shutdown, ack 200 to FB but don't process
-    const { data: shutdownCfg } = await sb.from("app_config").select("system_shutdown").limit(1).maybeSingle();
-    const isShutdown = shutdownCfg?.system_shutdown === true;
     try {
       const body = JSON.parse(raw);
       for (const entry of body.entry ?? []) {
-        // Instagram messages come via entry.messaging too, but the object is "instagram"
         const platform = body.object === "instagram" ? "instagram" : "facebook";
+        const entryOwnerId = String(entry.id ?? "");
+
         for (const ev of entry.messaging ?? []) {
-          const psid = ev.sender?.id;
+          const psid = String(ev.sender?.id ?? "");
           if (!psid) continue;
 
-          if (ev.message) {
-            const now = new Date();
-            const expires = new Date(now.getTime() + 24 * 3600 * 1000);
-            const { data: existing } = await sb.from("customers").select("id").eq("fb_psid", psid).maybeSingle();
+          // Ignore echo messages sent by our own Facebook Page / Instagram account
+          if (ev.message?.is_echo) continue;
+          if (psid === cfg.pageId || (entryOwnerId && psid === entryOwnerId)) continue;
+
+          const now = new Date();
+          const expires24h = new Date(now.getTime() + 24 * 3600 * 1000);
+
+          // Detect Click-to-Messenger / Click-to-IG Ad referral -> Meta grants a 7-day promotional window
+          const referral = ev.referral || ev.postback?.referral || ev.message?.referral;
+          const isAdReferral =
+            referral?.source === "ADS" ||
+            !!referral?.ad_id ||
+            !!referral?.ads_context_data;
+          const adWindowExpires = isAdReferral
+            ? new Date(now.getTime() + 7 * 24 * 3600 * 1000).toISOString()
+            : null;
+          const adReferralId = referral?.ad_id ? String(referral.ad_id) : null;
+
+          if (ev.message || ev.postback || isAdReferral) {
+            const { data: existing } = await sb.from("customers").select("id, ad_window_expires_at").eq("fb_psid", psid).maybeSingle();
+            const customerPatch: Record<string, unknown> = {
+              last_interaction: now.toISOString(),
+              window_expires_at: expires24h.toISOString(),
+              platform,
+            };
+            if (adWindowExpires) {
+              customerPatch.ad_window_expires_at = adWindowExpires;
+              if (adReferralId) customerPatch.ad_referral_id = adReferralId;
+            }
+
+            let customerId: string | null = existing?.id ?? null;
             if (existing) {
-              await sb.from("customers").update({
-                last_interaction: now.toISOString(),
-                window_expires_at: expires.toISOString(),
-                platform,
-              }).eq("id", existing.id);
+              await sb.from("customers").update(customerPatch).eq("id", existing.id);
             } else {
-              await sb.from("customers").insert({
+              const { data: inserted } = await sb.from("customers").insert({
                 fb_psid: psid,
-                platform,
                 first_interaction: now.toISOString(),
-                last_interaction: now.toISOString(),
-                window_expires_at: expires.toISOString(),
+                ...customerPatch,
+              }).select("id").single();
+              customerId = inserted?.id ?? null;
+            }
+
+            if (ev.message) {
+              await sb.from("message_logs").insert({
+                customer_id: customerId,
+                fb_psid: psid,
+                direction: "inbound",
+                message_text: ev.message.text ?? (ev.message.attachments?.length ? "[attachment]" : ""),
+                policy_used: isAdReferral ? "inbound_ad_7d" : "inbound",
+                fb_message_id: ev.message.mid,
               });
             }
-            const { data: cust } = await sb.from("customers").select("id").eq("fb_psid", psid).maybeSingle();
-            await sb.from("message_logs").insert({
-              customer_id: cust?.id,
-              fb_psid: psid,
-              direction: "inbound",
-              message_text: ev.message.text ?? "",
-              policy_used: "inbound",
-              fb_message_id: ev.message.mid,
-            });
-            // Fire-and-forget AI reanalysis for this customer on new inbound message
-            if (cust?.id && !isShutdown) {
+
+            // Fire-and-forget AI reanalysis on new inbound message
+            if (customerId && !cfg.isShutdown && ev.message?.text) {
               const cronSecret = Deno.env.get("CRON_SECRET");
               if (cronSecret) {
                 fetch(`${SUPABASE_URL}/functions/v1/ai-classify-leads`, {
@@ -100,15 +148,29 @@ Deno.serve(async (req) => {
                     "Authorization": `Bearer ${cronSecret}`,
                     "Content-Type": "application/json",
                   },
-                  body: JSON.stringify({ customer_ids: [cust.id] }),
+                  body: JSON.stringify({ customer_ids: [customerId] }),
                 }).catch((e) => console.error("ai reanalysis trigger failed", e));
               }
             }
-          } else if (ev.optin?.one_time_notif_token) {
-            await sb.from("customers").update({
-              opted_in_otn: true,
-              otn_token: ev.optin.one_time_notif_token,
-            }).eq("fb_psid", psid);
+          } else if (ev.optin) {
+            // Handle both Meta Marketing Messages / Notification Messages token and legacy OTN token
+            const marketingToken = ev.optin.notification_messages_token ?? null;
+            const otnToken = ev.optin.one_time_notif_token ?? null;
+            const update: Record<string, unknown> = {};
+            if (marketingToken) {
+              update.marketing_optin_token = marketingToken;
+              update.opted_in_otn = true;
+              if (ev.optin.token_expiry_timestamp) {
+                update.marketing_optin_expires_at = new Date(Number(ev.optin.token_expiry_timestamp) * 1000).toISOString();
+              }
+            }
+            if (otnToken) {
+              update.opted_in_otn = true;
+              update.otn_token = otnToken;
+            }
+            if (Object.keys(update).length > 0) {
+              await sb.from("customers").update(update).eq("fb_psid", psid);
+            }
           }
         }
       }

@@ -1,23 +1,77 @@
-// Cron-invoked: send next batch for each running campaign
+// Cron-invoked or Admin-invoked: send next batch for each running campaign
+// Meta Graph API v21.0 + FB & IG support + encrypted app_config token + strict policy guardrails
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { decryptSecret } from "../_shared/fb-crypto.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const GRAPH_VERSION = "v21.0";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const FB_PAGE_TOKEN = Deno.env.get("FB_PAGE_TOKEN") ?? "";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function buildBody(msgType: string, psid: string, text: string, otnToken?: string | null) {
+function jsonResp(b: unknown, status = 200) {
+  return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+
+async function getPageConfig(sb: ReturnType<typeof createClient>) {
+  const { data } = await sb
+    .from("app_config")
+    .select("fb_page_id, fb_page_token_enc, sandbox_mode, system_shutdown")
+    .limit(1)
+    .maybeSingle();
+
+  let pageToken = Deno.env.get("FB_PAGE_TOKEN") ?? "";
+  if (data?.fb_page_token_enc) {
+    try {
+      pageToken = await decryptSecret(data.fb_page_token_enc);
+    } catch { /* fallthrough to env */ }
+  }
+  const pageId = data?.fb_page_id || Deno.env.get("FB_PAGE_ID") || "me";
+  return {
+    pageToken,
+    pageId,
+    sandbox: data?.sandbox_mode ?? true,
+    shutdown: data?.system_shutdown === true,
+  };
+}
+
+async function resolveIgUserId(pageId: string, token: string): Promise<string | null> {
+  if (!pageId || pageId === "me" || !token) return null;
+  try {
+    const r = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${pageId}?fields=instagram_business_account,connected_instagram_account&access_token=${encodeURIComponent(token)}`,
+    );
+    const j: any = await r.json();
+    return j?.instagram_business_account?.id || j?.connected_instagram_account?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+function buildBody(
+  msgType: string,
+  psid: string,
+  text: string,
+  otnToken?: string | null,
+  marketingToken?: string | null,
+) {
   switch (msgType) {
     case "24h_window":
+    case "ad_7d_window":
       return { recipient: { id: psid }, messaging_type: "RESPONSE", message: { text } };
+    case "marketing_optin":
     case "otn":
+      if (marketingToken) {
+        return { recipient: { notification_messages_token: marketingToken }, message: { text } };
+      }
       return { recipient: { one_time_notif_token: otnToken }, messaging_type: "NON_PROMOTIONAL_SUBSCRIPTION", message: { text } };
+    case "marketing_optin_request":
     case "otn_request":
       return {
         recipient: { id: psid },
@@ -26,9 +80,11 @@ function buildBody(msgType: string, psid: string, text: string, otnToken?: strin
           attachment: {
             type: "template",
             payload: {
-              template_type: "one_time_notif_req",
-              title: (text || "Get notified about new offers & updates").slice(0, 65),
-              payload: "OTN_OPTIN",
+              template_type: "notification_messages",
+              title: (text || "Get TRESSA new arrivals & pre-order updates").slice(0, 65),
+              notification_messages_cta_text: "ALLOW",
+              notification_messages_timezone: "Asia/Dhaka",
+              payload: "MARKETING_OPTIN",
             },
           },
         },
@@ -46,13 +102,25 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const sb = createClient(SUPABASE_URL, SERVICE_KEY);
 
-  const { data: cfg } = await sb.from("app_config").select("sandbox_mode, system_shutdown").limit(1).maybeSingle();
-  if (cfg?.system_shutdown) {
-    return new Response(JSON.stringify({ ok: true, status: "shutdown", message: "System is shutdown. Campaigns paused." }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+  // Verify caller: allow CRON_SECRET, SERVICE_KEY, or authenticated admin user
+  const auth = req.headers.get("Authorization") ?? "";
+  const bearer = auth.replace(/^Bearer\s+/i, "");
+  const cronSecret = Deno.env.get("CRON_SECRET");
+  const isInternal = bearer && (bearer === SERVICE_KEY || (cronSecret && bearer === cronSecret));
+  if (!isInternal) {
+    if (!auth) return jsonResp({ error: "unauthorized" }, 401);
+    const userClient = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: auth } } });
+    const { data: u } = await userClient.auth.getUser();
+    if (!u?.user) return jsonResp({ error: "unauthorized" }, 401);
+    const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+    if (!isAdmin) return jsonResp({ error: "forbidden" }, 403);
   }
-  const sandbox = cfg?.sandbox_mode ?? true;
+
+  const cfg = await getPageConfig(sb);
+  if (cfg.shutdown) {
+    return jsonResp({ ok: true, status: "shutdown", message: "System is shutdown. Campaigns paused." });
+  }
+  const sandbox = cfg.sandbox;
 
   // Activate scheduled campaigns whose time has come
   await sb.from("campaigns")
@@ -65,10 +133,15 @@ Deno.serve(async (req) => {
     .select("*")
     .eq("status", "running");
 
+  if (!campaigns?.length) {
+    return jsonResp({ ok: true, summary: [] });
+  }
+
+  let igUserId: string | null = null;
+  let igResolved = false;
   const summary: any[] = [];
 
-  for (const c of campaigns ?? []) {
-    // Batch interval gating
+  for (const c of campaigns) {
     if (c.last_batch_at) {
       const elapsedMin = (Date.now() - new Date(c.last_batch_at).getTime()) / 60000;
       if (elapsedMin < c.batch_interval_minutes) continue;
@@ -86,6 +159,12 @@ Deno.serve(async (req) => {
       continue;
     }
 
+    if (!sandbox && !c.dry_run && !cfg.pageToken) {
+      await sb.from("campaigns").update({ status: "paused" }).eq("id", c.id);
+      summary.push({ campaign: c.id, sent: 0, failed: 0, skipped: 0, pauseReason: "missing_page_token" });
+      continue;
+    }
+
     let sent = 0, failed = 0, skipped = 0;
     let pauseReason: string | null = null;
 
@@ -97,27 +176,52 @@ Deno.serve(async (req) => {
         continue;
       }
 
-      // Compliance
+      const nowMs = Date.now();
+      const has24h = !!cust.window_expires_at && new Date(cust.window_expires_at).getTime() > nowMs;
+      const hasAd7d = !!cust.ad_window_expires_at && new Date(cust.ad_window_expires_at).getTime() > nowMs;
+      const hasMarketingToken = !!cust.marketing_optin_token &&
+        (!cust.marketing_optin_expires_at || new Date(cust.marketing_optin_expires_at).getTime() > nowMs);
+      const hasOtnToken = !!cust.opted_in_otn && !!cust.otn_token;
+
+      // Strict Meta Policy Compliance Checks
       if (c.msg_type === "24h_window") {
-        if (!cust.window_expires_at || new Date(cust.window_expires_at).getTime() < Date.now()) {
+        if (!has24h) {
           await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "24h_expired" }).eq("id", r.id);
           skipped++;
           continue;
         }
-      } else if (c.msg_type === "otn") {
-        if (!cust.opted_in_otn || !cust.otn_token) {
-          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "no_otn" }).eq("id", r.id);
+      } else if (c.msg_type === "ad_7d_window") {
+        if (!hasAd7d && !has24h) {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "ad_7d_expired" }).eq("id", r.id);
           skipped++;
           continue;
         }
-      } else if (c.msg_type === "otn_request") {
-        if (!cust.window_expires_at || new Date(cust.window_expires_at).getTime() < Date.now()) {
+      } else if (c.msg_type === "otn" || c.msg_type === "marketing_optin") {
+        if (!hasMarketingToken && !hasOtnToken) {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "no_optin_token" }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+      } else if (c.msg_type === "otn_request" || c.msg_type === "marketing_optin_request") {
+        if (!has24h) {
           await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "24h_expired" }).eq("id", r.id);
           skipped++;
           continue;
         }
-        if (cust.opted_in_otn && cust.otn_token) {
+        if (hasMarketingToken || hasOtnToken) {
           await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "already_opted_in" }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+        if (cust.platform === "instagram") {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "ig_optin_unsupported" }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+      } else if (c.msg_type === "tag_post_purchase") {
+        // Policy Guardrail: ONLY ordered customers can receive POST_PURCHASE_UPDATE
+        if (cust.lead_status !== "ordered") {
+          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "policy_not_ordered" }).eq("id", r.id);
           skipped++;
           continue;
         }
@@ -126,33 +230,61 @@ Deno.serve(async (req) => {
       if (sandbox || c.dry_run) {
         await sb.from("campaign_recipients").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", r.id);
         await sb.from("message_logs").insert({
-          customer_id: cust.id, campaign_id: c.id, fb_psid: cust.fb_psid,
-          direction: "outbound", message_text: c.message_text,
-          policy_used: c.msg_type, fb_message_id: "sandbox",
+          customer_id: cust.id,
+          campaign_id: c.id,
+          fb_psid: cust.fb_psid,
+          direction: "outbound",
+          message_text: c.message_text,
+          policy_used: c.msg_type,
+          fb_message_id: "sandbox",
         });
-        // Clear OTN token after use
-        if (c.msg_type === "otn") await sb.from("customers").update({ otn_token: null, opted_in_otn: false }).eq("id", cust.id);
+        await sb.from("customers").update({ last_message_sent_at: new Date().toISOString() }).eq("id", cust.id);
+        if (c.msg_type === "otn" && !hasMarketingToken) {
+          await sb.from("customers").update({ otn_token: null, opted_in_otn: false }).eq("id", cust.id);
+        }
         sent++;
         await sleep(c.delay_ms);
         continue;
       }
 
       try {
-        const body = buildBody(c.msg_type, cust.fb_psid, c.message_text, cust.otn_token);
-        const resp = await fetch(`https://graph.facebook.com/v19.0/me/messages?access_token=${encodeURIComponent(FB_PAGE_TOKEN)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
+        const isIg = cust.platform === "instagram";
+        if (isIg && !igResolved) {
+          igUserId = await resolveIgUserId(cfg.pageId, cfg.pageToken);
+          igResolved = true;
+        }
+        if (isIg && !igUserId) {
+          await sb.from("campaign_recipients").update({ status: "failed", error_code: "no_ig_id", error_msg: "No Instagram Business account linked to Page" }).eq("id", r.id);
+          failed++;
+          continue;
+        }
+
+        const targetNode = isIg ? igUserId! : cfg.pageId;
+        const body = buildBody(c.msg_type, cust.fb_psid, c.message_text, cust.otn_token, cust.marketing_optin_token);
+        const resp = await fetch(
+          `https://graph.facebook.com/${GRAPH_VERSION}/${targetNode}/messages?access_token=${encodeURIComponent(cfg.pageToken)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          },
+        );
         const json: any = await resp.json().catch(() => ({}));
         if (resp.ok && json.message_id) {
           await sb.from("campaign_recipients").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", r.id);
           await sb.from("message_logs").insert({
-            customer_id: cust.id, campaign_id: c.id, fb_psid: cust.fb_psid,
-            direction: "outbound", message_text: c.message_text,
-            policy_used: c.msg_type, fb_message_id: json.message_id,
+            customer_id: cust.id,
+            campaign_id: c.id,
+            fb_psid: cust.fb_psid,
+            direction: "outbound",
+            message_text: c.message_text,
+            policy_used: c.msg_type,
+            fb_message_id: json.message_id,
           });
-          if (c.msg_type === "otn") await sb.from("customers").update({ otn_token: null, opted_in_otn: false }).eq("id", cust.id);
+          await sb.from("customers").update({ last_message_sent_at: new Date().toISOString() }).eq("id", cust.id);
+          if (c.msg_type === "otn" && !hasMarketingToken) {
+            await sb.from("customers").update({ otn_token: null, opted_in_otn: false }).eq("id", cust.id);
+          }
           sent++;
         } else {
           const code = String(json?.error?.code ?? resp.status);
@@ -179,9 +311,11 @@ Deno.serve(async (req) => {
     if (pauseReason) update.status = "paused";
     await sb.from("campaigns").update(update).eq("id", c.id);
 
-    // Check if completed
     if (!pauseReason) {
-      const { count } = await sb.from("campaign_recipients").select("*", { count: "exact", head: true }).eq("campaign_id", c.id).eq("status", "pending");
+      const { count } = await sb.from("campaign_recipients")
+        .select("*", { count: "exact", head: true })
+        .eq("campaign_id", c.id)
+        .eq("status", "pending");
       if ((count ?? 0) === 0) {
         await sb.from("campaigns").update({ status: "completed", completed_at: new Date().toISOString() }).eq("id", c.id);
       }
@@ -190,7 +324,5 @@ Deno.serve(async (req) => {
     summary.push({ campaign: c.id, sent, failed, skipped, pauseReason });
   }
 
-  return new Response(JSON.stringify({ ok: true, summary }), {
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+  return jsonResp({ ok: true, summary });
 });

@@ -573,7 +573,9 @@ export default function Customers() {
                       <div className="text-sm">Try clearing filters or import a CSV.</div>
                     </td></tr>
                   ) : rows.map((r) => {
-                    const active = r.window_expires_at && new Date(r.window_expires_at).getTime() > Date.now();
+                    const nowMs = Date.now();
+                    const active = r.window_expires_at && new Date(r.window_expires_at).getTime() > nowMs;
+                    const ad7dActive = r.ad_window_expires_at && new Date(r.ad_window_expires_at).getTime() > nowMs;
                     return (
                       <tr key={r.id} className="border-t hover:bg-muted/30 cursor-pointer" onClick={(e) => {
                         const target = e.target as HTMLElement;
@@ -594,7 +596,9 @@ export default function Customers() {
                         <td className="p-3 text-muted-foreground">{relTime(r.last_interaction)}</td>
                         <td className="p-3">
                           {active
-                            ? <Badge className="bg-status-running/15 text-status-running border-status-running/30" variant="outline">Active</Badge>
+                            ? <Badge className="bg-status-running/15 text-status-running border-status-running/30" variant="outline">Active 24h</Badge>
+                            : ad7dActive
+                            ? <Badge className="bg-blue-500/15 text-blue-600 border-blue-500/30" variant="outline">7d Ad Window</Badge>
                             : <Badge className="bg-status-failed/15 text-status-failed border-status-failed/30" variant="outline">Expired</Badge>}
                         </td>
                         <td className="p-3 text-xs">{r.opted_in_otn ? "Yes" : "No"}</td>

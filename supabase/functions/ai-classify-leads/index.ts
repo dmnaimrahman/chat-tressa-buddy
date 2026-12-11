@@ -1,5 +1,5 @@
-// Admin: classify customers' lead_status by reading their FB/IG conversations
-// via Graph API and asking Lovable AI (Gemini) to evaluate the chat.
+// Admin/Cron: classify customers' lead_status by reading their FB/IG conversations
+// via Graph API v21.0 and asking Gemini / OpenRouter / Lovable AI to evaluate the chat.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { decryptSecret } from "../_shared/fb-crypto.ts";
 
@@ -8,10 +8,11 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+const GRAPH_VERSION = "v21.0";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY")!;
+const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY") ?? "";
 
 function json(b: unknown, status = 200) {
   return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -19,35 +20,64 @@ function json(b: unknown, status = 200) {
 
 async function getPageToken(sb: ReturnType<typeof createClient>) {
   const { data } = await sb.from("app_config").select("fb_page_token_enc").limit(1).maybeSingle();
-  if (data?.fb_page_token_enc) { try { return await decryptSecret(data.fb_page_token_enc); } catch {} }
+  if (data?.fb_page_token_enc) {
+    try {
+      return await decryptSecret(data.fb_page_token_enc);
+    } catch { /* fallthrough */ }
+  }
   return Deno.env.get("FB_PAGE_TOKEN") ?? null;
 }
+
 async function getPageId(sb: ReturnType<typeof createClient>) {
   const { data } = await sb.from("app_config").select("fb_page_id").limit(1).maybeSingle();
   return data?.fb_page_id || Deno.env.get("FB_PAGE_ID") || null;
 }
 
-async function fetchMessagesForPsid(pageId: string, token: string, psid: string, platform: string) {
-  const base = "https://graph.facebook.com/v19.0";
-  const convUrl = new URL(`${base}/${pageId}/conversations`);
+async function resolveIgUserId(pageId: string, token: string): Promise<string | null> {
+  try {
+    const r = await fetch(
+      `https://graph.facebook.com/${GRAPH_VERSION}/${pageId}?fields=instagram_business_account,connected_instagram_account&access_token=${encodeURIComponent(token)}`,
+    );
+    const j: any = await r.json();
+    return j?.instagram_business_account?.id || j?.connected_instagram_account?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchMessagesForPsid(
+  pageId: string,
+  igUserId: string | null,
+  token: string,
+  psid: string,
+  platform: string,
+) {
+  const base = `https://graph.facebook.com/${GRAPH_VERSION}`;
+  const isIg = platform === "instagram";
+  const ownerId = isIg && igUserId ? igUserId : pageId;
+
+  const convUrl = new URL(`${base}/${ownerId}/conversations`);
   convUrl.searchParams.set("user_id", psid);
   convUrl.searchParams.set("fields", "id");
-  if (platform === "instagram") convUrl.searchParams.set("platform", "instagram");
+  if (isIg) convUrl.searchParams.set("platform", "instagram");
   convUrl.searchParams.set("access_token", token);
+
   const cr = await fetch(convUrl.toString());
   const cj: any = await cr.json();
   if (!cr.ok) throw new Error(`conv lookup: ${JSON.stringify(cj)}`);
   const convId = cj.data?.[0]?.id;
   if (!convId) return [];
+
   const msgUrl = new URL(`${base}/${convId}`);
   msgUrl.searchParams.set("fields", "messages.limit(40){message,from,created_time}");
   msgUrl.searchParams.set("access_token", token);
+
   const mr = await fetch(msgUrl.toString());
   const mj: any = await mr.json();
   if (!mr.ok) throw new Error(`msg fetch: ${JSON.stringify(mj)}`);
   const msgs = (mj.messages?.data ?? []).reverse();
   return msgs.map((m: any) => ({
-    from: m.from?.id === pageId ? "page" : "customer",
+    from: m.from?.id === ownerId || m.from?.id === pageId ? "page" : "customer",
     text: m.message ?? "",
     at: m.created_time,
   }));
@@ -58,72 +88,74 @@ const CATEGORIES = ["ordered", "hot_lead", "potential", "info_seeker", "not_inte
 async function classifyWithAI(name: string | null, msgs: { from: string; text: string }[]) {
   if (!msgs.length) return { status: "intake", reason: "no messages" };
   const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
-  const sys = `You analyse Facebook/Instagram Page chats (Bangla & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY via the tool call.
+  const sys = `You analyse TRESSA (Bangladesh international fashion pre-order & ready-stock brand) Facebook/Instagram Page chats (Bangla, Banglish & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY via the tool call.
 
-STRICT RULES:
+TRESSA ORDER RULES:
+- Pre-order requires 30% advance payment (20-25 days delivery). Ready stock requires 130 BDT delivery charge advance (72 hours delivery).
+
+STRICT CLASSIFICATION RULES:
 - "ordered": Mark as ordered if ANY of these are true:
    (a) The PAGE explicitly confirms ("your order is confirmed", "অর্ডার কনফার্ম", "order placed", invoice/tracking id sent), OR
-   (b) The customer shared a bKash / Nagad / Rocket payment trxID or last-4 digits of the sender number AS PROOF OF ADVANCE PAYMENT (e.g. "bkash last 4: 1234", "nagad theke 500 send korechi, last 4: 5678", "trxID 9A8B7C"), OR
+   (b) The customer shared a bKash / Nagad / Rocket payment trxID or last-4 digits of the sender number AS PROOF OF ADVANCE PAYMENT (e.g. "bkash last 4: 1234", "nagad theke 500 send korechi, last 4: 5678", "trxID 9A8B7C", "130 taka pathaisi"), OR
    (c) The customer confirms payment was completed.
-- "hot_lead": Customer SHARED order details (name, address, phone, size, qty, product pick) but NO payment proof and NO Page confirmation yet.
-- "potential": Clear buying intent without details ("ami nibo", "I will order", "kivabe nibo", "koto").
-- "info_seeker": Only asking price/size/availability/product info, no buying intent.
-- "not_interested": Customer declined ("no", "lagbe na", "thanks not now").
-- "intake": No real conversation — only greeting / sticker / single hi / blank.
+- "hot_lead": Customer SHARED order details (name, address, phone, size, qty, product code like PT/MT/LT/MD/JT/SH) but NO payment proof and NO Page confirmation yet.
+- "potential": Clear buying intent without full order details ("ami nibo", "I will order", "kivabe order korbo", "advance koto", asking to order later).
+- "info_seeker": Only asking price/size/availability/delivery time without committing to buy.
+- "not_interested": Customer declined ("no", "lagbe na", "too expensive", "delivery time onek beshi", "thanks not now").
+- "intake": No real conversation — only greeting / sticker / single hi / auto-comment trigger with no reply.
 
 When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
+
   const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
   const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY");
-  // Priority: Gemini direct > OpenRouter > Lovable AI
   const useGemini = !!GEMINI_API_KEY;
   const useOpenRouter = !useGemini && !!OPENROUTER_API_KEY;
+  const geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
   const endpoint = useGemini
-    ? "https://generativelanguage.openai.gateway.dev/v1beta/openai/chat/completions"
+    ? geminiEndpoint
     : useOpenRouter
     ? "https://openrouter.ai/api/v1/chat/completions"
     : "https://ai.gateway.lovable.dev/v1/chat/completions";
-  // Gemini OpenAI-compatible endpoint
-  const geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
   const apiKey = useGemini ? GEMINI_API_KEY : useOpenRouter ? OPENROUTER_API_KEY : LOVABLE_API_KEY;
-  const model = "google/gemini-2.5-flash";
-  const geminiModel = "gemini-2.5-flash";
+  if (!apiKey) throw new Error("No AI API key configured (set GEMINI_API_KEY, OPENROUTER_API_KEY, or LOVABLE_API_KEY)");
+  const model = useGemini ? "gemini-2.5-flash" : "google/gemini-2.5-flash";
 
   async function doCall(url: string, key: string, mdl: string) {
     return fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${key}`,
-      "Content-Type": "application/json",
-      ...(url.includes("openrouter.ai") ? { "HTTP-Referer": "https://lovable.dev", "X-Title": "Lead Classifier" } : {}),
-    },
-    body: JSON.stringify({
-      model: mdl,
-      messages: [
-        { role: "system", content: sys },
-        { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
-      ],
-      tools: [{
-        type: "function",
-        function: {
-          name: "set_lead_status",
-          description: "Classify the lead based on full conversation",
-          parameters: {
-            type: "object",
-            properties: {
-              status: { type: "string", enum: [...CATEGORIES] },
-              reason: { type: "string", description: "Short justification (1 sentence)" },
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        ...(url.includes("openrouter.ai") ? { "HTTP-Referer": "https://chat-tressa-buddy.vercel.app", "X-Title": "TRESSA Lead Classifier" } : {}),
+      },
+      body: JSON.stringify({
+        model: mdl,
+        messages: [
+          { role: "system", content: sys },
+          { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
+        ],
+        tools: [{
+          type: "function",
+          function: {
+            name: "set_lead_status",
+            description: "Classify the lead based on full conversation",
+            parameters: {
+              type: "object",
+              properties: {
+                status: { type: "string", enum: [...CATEGORIES] },
+                reason: { type: "string", description: "Short justification (1 sentence)" },
+              },
+              required: ["status", "reason"],
+              additionalProperties: false,
             },
-            required: ["status", "reason"],
-            additionalProperties: false,
           },
-        },
-      }],
-      tool_choice: { type: "function", function: { name: "set_lead_status" } },
-    }),
+        }],
+        tool_choice: { type: "function", function: { name: "set_lead_status" } },
+      }),
     });
   }
 
-  let resp = await doCall(useGemini ? geminiEndpoint : endpoint, apiKey!, useGemini ? geminiModel : model);
+  let resp = await doCall(endpoint, apiKey, model);
   if (useGemini && !resp.ok && OPENROUTER_API_KEY) {
     console.log(`Gemini failed (${resp.status}), falling back to OpenRouter`);
     resp = await doCall("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "google/gemini-2.5-flash");
@@ -145,6 +177,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
     const sb = createClient(SUPABASE_URL, SERVICE);
+
     // Check system shutdown
     const { data: shutdownCfg } = await sb.from("app_config").select("system_shutdown").limit(1).maybeSingle();
     if (shutdownCfg?.system_shutdown) {
@@ -160,16 +193,14 @@ Deno.serve(async (req) => {
       const userClient = createClient(SUPABASE_URL, ANON, { global: { headers: { Authorization: auth } } });
       const { data: u } = await userClient.auth.getUser();
       if (!u?.user) return json({ error: "unauthorized" }, 401);
-      const sbCheck = createClient(SUPABASE_URL, SERVICE);
-      const { data: isAdmin } = await sbCheck.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+      const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
       if (!isAdmin) return json({ error: "forbidden" }, 403);
     }
-    const sb = createClient(SUPABASE_URL, SERVICE);
 
     const body = await req.json().catch(() => ({}));
     const customerIds: string[] | undefined = body.customer_ids;
     const limit: number = Math.min(body.limit ?? 25, 100);
-    const onlyStale: boolean = body.only_stale ?? !customerIds; // skip already-analyzed unless interaction is newer
+    const onlyStale: boolean = body.only_stale ?? !customerIds;
     const onlyIntake: boolean = body.only_intake ?? false;
 
     let q = sb.from("customers")
@@ -183,7 +214,6 @@ Deno.serve(async (req) => {
     const { data: cust, error } = await q;
     if (error) return json({ error: error.message }, 500);
 
-    // skip ones already analyzed AFTER last interaction (no new info)
     const targets = (cust ?? []).filter((c: any) => {
       if (!onlyStale || customerIds?.length) return true;
       if (!c.last_analyzed_at) return true;
@@ -195,25 +225,39 @@ Deno.serve(async (req) => {
     const pageId = await getPageId(sb);
     if (!token || !pageId) return json({ error: "FB Page not configured" }, 400);
 
+    const hasIg = targets.some((c: any) => c.platform === "instagram");
+    const igUserId = hasIg ? await resolveIgUserId(pageId, token) : null;
+
     const out: Record<string, number> & { processed: number; skipped: number; errors: string[] } = {
-      processed: 0, skipped: ((cust?.length ?? 0) - targets.length),
-      ordered: 0, hot_lead: 0, potential: 0, info_seeker: 0, not_interested: 0, intake: 0, errors: [],
+      processed: 0,
+      skipped: (cust?.length ?? 0) - targets.length,
+      ordered: 0,
+      hot_lead: 0,
+      potential: 0,
+      info_seeker: 0,
+      not_interested: 0,
+      intake: 0,
+      errors: [],
     };
+
     for (const c of targets) {
       try {
-        const msgs = await fetchMessagesForPsid(pageId, token, c.fb_psid, c.platform);
+        const msgs = await fetchMessagesForPsid(pageId, igUserId, token, c.fb_psid, c.platform);
         const r = await classifyWithAI(c.name, msgs);
         const newStatus = CATEGORIES.includes(r.status) ? r.status : "intake";
-        const updates: any = {
+        await sb.from("customers").update({
           lead_status: newStatus,
           ai_reason: r.reason,
           last_analyzed_at: new Date().toISOString(),
-        };
-        await sb.from("customers").update(updates).eq("id", c.id);
-        // Log explicit AI source if status changed (trigger logs generic; we add a richer one here)
+        }).eq("id", c.id);
+
         if (newStatus !== c.lead_status) {
           await sb.from("lead_status_history").insert({
-            customer_id: c.id, from_status: c.lead_status, to_status: newStatus, source: "ai", reason: r.reason,
+            customer_id: c.id,
+            from_status: c.lead_status,
+            to_status: newStatus,
+            source: "ai",
+            reason: r.reason,
           });
         }
         out[newStatus] = (out[newStatus] ?? 0) + 1;

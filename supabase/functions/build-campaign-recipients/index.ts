@@ -10,6 +10,10 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 
+function json(b: unknown, status = 200) {
+  return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
+
 function timeRangeStart(range: string, customFrom?: string): string | null {
   const now = Date.now();
   switch (range) {
@@ -27,41 +31,43 @@ function timeRangeStart(range: string, customFrom?: string): string | null {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
-  // Auth check
+  // Fixed auth check (auth.getUser + admin role check)
   const authHeader = req.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-  }
+  if (!authHeader?.startsWith("Bearer ")) return json({ error: "Unauthorized" }, 401);
+
   const userClient = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authHeader } } });
-  const { data: claims, error: claimsErr } = await userClient.auth.getClaims(authHeader.replace("Bearer ", ""));
-  if (claimsErr || !claims?.claims) {
-    return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-  }
+  const { data: u, error: uErr } = await userClient.auth.getUser();
+  if (uErr || !u?.user) return json({ error: "Unauthorized" }, 401);
 
   const sb = createClient(SUPABASE_URL, SERVICE_KEY);
-  const { campaign_id } = await req.json();
-  if (!campaign_id) {
-    return new Response(JSON.stringify({ error: "campaign_id required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-  }
+  const { data: isAdmin } = await sb.rpc("has_role", { _user_id: u.user.id, _role: "admin" });
+  if (!isAdmin) return json({ error: "Forbidden" }, 403);
+
+  const { campaign_id } = await req.json().catch(() => ({}));
+  if (!campaign_id) return json({ error: "campaign_id required" }, 400);
 
   const { data: campaign, error: cErr } = await sb.from("campaigns").select("*").eq("id", campaign_id).single();
-  if (cErr || !campaign) {
-    return new Response(JSON.stringify({ error: "campaign not found" }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-  }
+  if (cErr || !campaign) return json({ error: "campaign not found" }, 404);
 
   const cfg = campaign.segment_config ?? {};
   let q = sb.from("customers").select("id");
   if (Array.isArray(cfg.lead_statuses) && cfg.lead_statuses.length) {
     q = q.in("lead_status", cfg.lead_statuses);
   }
+  if (cfg.platform && cfg.platform !== "all") {
+    q = q.eq("platform", cfg.platform);
+  }
+  // Policy guardrail: POST_PURCHASE_UPDATE strictly scoped to ordered customers
+  if (campaign.msg_type === "tag_post_purchase") {
+    q = q.eq("lead_status", "ordered");
+  }
+
   const since = timeRangeStart(cfg.time_range ?? "all", cfg.date_from);
   if (since) q = q.gte("last_interaction", since);
   if (cfg.time_range === "custom" && cfg.date_to) q = q.lte("last_interaction", cfg.date_to);
 
   const { data: matched, error: mErr } = await q.limit(50000);
-  if (mErr) {
-    return new Response(JSON.stringify({ error: mErr.message }), { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } });
-  }
+  if (mErr) return json({ error: mErr.message }, 500);
 
   let candidateIds = (matched ?? []).map((c) => c.id);
 
@@ -69,13 +75,16 @@ Deno.serve(async (req) => {
   const excludeDays = Number(cfg.exclude_received_days ?? 0);
   if (excludeDays > 0 && candidateIds.length) {
     const since2 = new Date(Date.now() - excludeDays * 86400000).toISOString();
-    const { data: recent } = await sb
-      .from("campaign_recipients")
-      .select("customer_id, sent_at")
-      .eq("status", "sent")
-      .gte("sent_at", since2)
-      .in("customer_id", candidateIds);
-    const exclude = new Set((recent ?? []).map((r) => r.customer_id));
+    const exclude = new Set<string>();
+    for (let i = 0; i < candidateIds.length; i += 500) {
+      const { data: recent } = await sb
+        .from("campaign_recipients")
+        .select("customer_id")
+        .eq("status", "sent")
+        .gte("sent_at", since2)
+        .in("customer_id", candidateIds.slice(i, i + 500));
+      for (const r of recent ?? []) exclude.add(r.customer_id);
+    }
     candidateIds = candidateIds.filter((id) => !exclude.has(id));
   }
 
@@ -88,7 +97,11 @@ Deno.serve(async (req) => {
       customer_id,
       status: "pending",
     }));
-    const { error: insErr, count } = await sb.from("campaign_recipients").upsert(rows, { onConflict: "campaign_id,customer_id", ignoreDuplicates: true, count: "exact" });
+    const { error: insErr, count } = await sb.from("campaign_recipients").upsert(rows, {
+      onConflict: "campaign_id,customer_id",
+      ignoreDuplicates: true,
+      count: "exact",
+    });
     if (insErr) console.error("insert err", insErr);
     inserted += count ?? rows.length;
   }
@@ -99,7 +112,5 @@ Deno.serve(async (req) => {
     status: scheduled ? "scheduled" : "running",
   }).eq("id", campaign_id);
 
-  return new Response(JSON.stringify({ ok: true, total: candidateIds.length, inserted }), {
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+  return json({ ok: true, total: candidateIds.length, inserted });
 });
