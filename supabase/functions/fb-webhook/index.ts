@@ -3,6 +3,7 @@
 // and Marketing Messages / OTN opt-in capture.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { decryptSecret } from "../_shared/fb-crypto.ts";
+import { detectDeterministicOptOut } from "../_shared/opt-out.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -99,12 +100,20 @@ Deno.serve(async (req) => {
             !!referral?.ad_id ||
             !!referral?.ads_context_data;
           const adWindowExpires = isAdReferral
-            ? new Date(now.getTime() + 7 * 24 * 3600 * 1000).toISOString()
+            ? new Date(now.getTime() + 168 * 3600 * 1000).toISOString()
             : null;
           const adReferralId = referral?.ad_id ? String(referral.ad_id) : null;
 
           if (ev.message || ev.postback || isAdReferral) {
-            const { data: existing } = await sb.from("customers").select("id, ad_window_expires_at").eq("fb_psid", psid).maybeSingle();
+            const { data: existing } = await sb
+              .from("customers")
+              .select("id, ad_window_expires_at, lead_status, do_not_contact")
+              .eq("fb_psid", psid)
+              .maybeSingle();
+
+            const messageText: string = ev.message?.text ?? "";
+            const optOut = detectDeterministicOptOut(messageText);
+
             const customerPatch: Record<string, unknown> = {
               last_interaction: now.toISOString(),
               window_expires_at: expires24h.toISOString(),
@@ -112,7 +121,17 @@ Deno.serve(async (req) => {
             };
             if (adWindowExpires) {
               customerPatch.ad_window_expires_at = adWindowExpires;
-              if (adReferralId) customerPatch.ad_referral_id = adReferralId;
+              if (adReferralId) {
+                customerPatch.ad_referral_id = adReferralId;
+                customerPatch.ad_referral_ad_id = adReferralId;
+              }
+            }
+            if (optOut.matched) {
+              customerPatch.do_not_contact = true;
+              customerPatch.lead_status = "not_interested";
+              customerPatch.opt_out_reason = "customer_declined";
+              customerPatch.opt_out_at = now.toISOString();
+              customerPatch.opt_out_trigger_text = messageText.slice(0, 500);
             }
 
             let customerId: string | null = existing?.id ?? null;
@@ -127,19 +146,42 @@ Deno.serve(async (req) => {
               customerId = inserted?.id ?? null;
             }
 
+            if (optOut.matched && customerId) {
+              // Cancel any pending follow-up campaign sends for this customer immediately
+              await sb
+                .from("campaign_recipients")
+                .update({
+                  status: "skipped",
+                  skip_reason: "customer_opted_out",
+                  error_msg: "Customer opted out",
+                })
+                .eq("customer_id", customerId)
+                .eq("status", "pending");
+
+              if (existing?.lead_status !== "not_interested") {
+                await sb.from("lead_status_history").insert({
+                  customer_id: customerId,
+                  from_status: existing?.lead_status ?? null,
+                  to_status: "not_interested",
+                  source: "webhook_optout",
+                  reason: `Customer declined (${optOut.layer}: "${optOut.trigger}")`,
+                });
+              }
+            }
+
             if (ev.message) {
               await sb.from("message_logs").insert({
                 customer_id: customerId,
                 fb_psid: psid,
                 direction: "inbound",
                 message_text: ev.message.text ?? (ev.message.attachments?.length ? "[attachment]" : ""),
-                policy_used: isAdReferral ? "inbound_ad_7d" : "inbound",
+                policy_used: optOut.matched ? "inbound_opt_out" : (isAdReferral ? "inbound_ad_7d" : "inbound"),
                 fb_message_id: ev.message.mid,
               });
             }
 
-            // Fire-and-forget AI reanalysis on new inbound message
-            if (customerId && !cfg.isShutdown && ev.message?.text) {
+            // Fire-and-forget AI reanalysis on new inbound message (skip if already deterministically opted out)
+            if (customerId && !cfg.isShutdown && ev.message?.text && !optOut.matched) {
               const cronSecret = Deno.env.get("CRON_SECRET");
               if (cronSecret) {
                 fetch(`${SUPABASE_URL}/functions/v1/ai-classify-leads`, {

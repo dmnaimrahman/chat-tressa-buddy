@@ -70,6 +70,57 @@ export const STATUS_COLORS: Record<string, string> = {
   cancelled: "bg-muted text-muted-foreground border-border",
 };
 
+export const EXCLUDED_FOLLOWUP_STATUSES = [
+  "ordered",
+  "converted",
+  "not_interested",
+  "not_potential",
+] as const;
+
+export type IdleDayBucket = "all" | "24h" | "day_2" | "day_4" | "day_5_6";
+
+export const IDLE_DAY_CHIPS: { v: IdleDayBucket; l: string; hint?: string }[] = [
+  { v: "all", l: "All" },
+  { v: "24h", l: "Last 24h", hint: "0–24h idle" },
+  { v: "day_2", l: "2 Days Ago", hint: "36–60h idle" },
+  { v: "day_4", l: "4 Days Ago", hint: "84–108h idle" },
+  { v: "day_5_6", l: "5–6 Days Ago", hint: "120–160h idle" },
+];
+
+export type WindowEligibilityFilter = "all" | "24h_active" | "ad_7d_safe" | "dnc";
+
+export const WINDOW_ELIGIBILITY_CHIPS: { v: WindowEligibilityFilter; l: string }[] = [
+  { v: "all", l: "All" },
+  { v: "24h_active", l: "24h Active" },
+  { v: "ad_7d_safe", l: "7d Ad Window (Auto-Safe)" },
+  { v: "dnc", l: "Opted Out / DNC" },
+];
+
+export function getIdleDayBounds(bucket: IdleDayBucket, nowMs: number = Date.now()): { gte?: string; lte?: string } {
+  const HOUR = 3600 * 1000;
+  switch (bucket) {
+    case "24h":
+      return { gte: new Date(nowMs - 24 * HOUR).toISOString() };
+    case "day_2":
+      return {
+        gte: new Date(nowMs - 60 * HOUR).toISOString(),
+        lte: new Date(nowMs - 36 * HOUR).toISOString(),
+      };
+    case "day_4":
+      return {
+        gte: new Date(nowMs - 108 * HOUR).toISOString(),
+        lte: new Date(nowMs - 84 * HOUR).toISOString(),
+      };
+    case "day_5_6":
+      return {
+        gte: new Date(nowMs - 160 * HOUR).toISOString(),
+        lte: new Date(nowMs - 120 * HOUR).toISOString(),
+      };
+    default:
+      return {};
+  }
+}
+
 export function downloadCsv(filename: string, rows: any[]) {
   if (!rows.length) return;
   const headers = Object.keys(rows[0]);

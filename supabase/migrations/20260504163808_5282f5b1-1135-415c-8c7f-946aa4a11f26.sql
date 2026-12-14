@@ -72,7 +72,7 @@ CREATE TABLE public.message_logs (
 CREATE INDEX idx_logs_customer ON public.message_logs(customer_id, created_at DESC);
 CREATE INDEX idx_logs_campaign ON public.message_logs(campaign_id, created_at DESC);
 
--- APP CONFIG (non-secret only; tokens live in Lovable Cloud secrets)
+-- APP CONFIG (non-secret only; tokens live in Supabase Edge Function secrets)
 CREATE TABLE public.app_config (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   fb_page_id TEXT,

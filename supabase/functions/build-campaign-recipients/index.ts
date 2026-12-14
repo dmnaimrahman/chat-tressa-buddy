@@ -1,5 +1,6 @@
 // Build recipient list for a campaign and mark it ready to run.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
+import { computeIdleWindowBounds, EXCLUDED_FOLLOWUP_STATUSES } from "../_shared/opt-out.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -50,21 +51,71 @@ Deno.serve(async (req) => {
   if (cErr || !campaign) return json({ error: "campaign not found" }, 404);
 
   const cfg = campaign.segment_config ?? {};
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const cooldownCutoffIso = new Date(nowMs - 24 * 3600 * 1000).toISOString();
+
   let q = sb.from("customers").select("id");
-  if (Array.isArray(cfg.lead_statuses) && cfg.lead_statuses.length) {
-    q = q.in("lead_status", cfg.lead_statuses);
+
+  // HARD EXCLUDE: never include Do-Not-Contact / opted-out customers in any campaign
+  q = q.eq("do_not_contact", false);
+
+  // Policy guardrail: POST_PURCHASE_UPDATE strictly scoped to ordered customers;
+  // all follow-up campaigns HARD EXCLUDE ordered, converted, not_interested, not_potential
+  if (campaign.msg_type === "tag_post_purchase") {
+    q = q.eq("lead_status", "ordered");
+  } else {
+    const excludedSet = new Set<string>(EXCLUDED_FOLLOWUP_STATUSES);
+    if (Array.isArray(cfg.lead_statuses) && cfg.lead_statuses.length) {
+      const allowedStatuses = cfg.lead_statuses.filter((s: string) => !excludedSet.has(s));
+      if (allowedStatuses.length === 0) {
+        await sb.from("campaigns").update({
+          total_recipients: 0,
+          status: "completed",
+          completed_at: nowIso,
+        }).eq("id", campaign_id);
+        return json({ ok: true, total: 0, inserted: 0 });
+      }
+      q = q.in("lead_status", allowedStatuses);
+    } else {
+      q = q.not("lead_status", "in", `(${EXCLUDED_FOLLOWUP_STATUSES.join(",")})`);
+    }
+
+    // Enforce >=24h cooldown between follow-ups
+    q = q.or(`last_followup_at.is.null,last_followup_at.lte.${cooldownCutoffIso}`);
   }
+
   if (cfg.platform && cfg.platform !== "all") {
     q = q.eq("platform", cfg.platform);
   }
-  // Policy guardrail: POST_PURCHASE_UPDATE strictly scoped to ordered customers
-  if (campaign.msg_type === "tag_post_purchase") {
-    q = q.eq("lead_status", "ordered");
+
+  // Day-range idle filter (days_ago_bucket: '24h' | 'day_2' | 'day_4' | 'day_5_6' | 'all_7d', or custom min/max hours idle)
+  const hasIdleFilter =
+    (cfg.days_ago_bucket && cfg.days_ago_bucket !== "all") ||
+    typeof cfg.min_hours_idle === "number" ||
+    typeof cfg.max_hours_idle === "number";
+
+  if (hasIdleFilter) {
+    const bounds = computeIdleWindowBounds(
+      cfg.days_ago_bucket,
+      cfg.min_hours_idle,
+      cfg.max_hours_idle,
+      nowMs,
+    );
+    if (bounds.gte) q = q.gte("last_interaction", bounds.gte);
+    if (bounds.lte) q = q.lte("last_interaction", bounds.lte);
+  } else {
+    const since = timeRangeStart(cfg.time_range ?? "all", cfg.date_from);
+    if (since) q = q.gte("last_interaction", since);
+    if (cfg.time_range === "custom" && cfg.date_to) q = q.lte("last_interaction", cfg.date_to);
   }
 
-  const since = timeRangeStart(cfg.time_range ?? "all", cfg.date_from);
-  if (since) q = q.gte("last_interaction", since);
-  if (cfg.time_range === "custom" && cfg.date_to) q = q.lte("last_interaction", cfg.date_to);
+  // Window eligibility filter
+  if (cfg.window_eligibility === "24h_active") {
+    q = q.gt("window_expires_at", nowIso);
+  } else if (cfg.window_eligibility === "ad_7d_safe") {
+    q = q.gt("ad_window_expires_at", nowIso);
+  }
 
   const { data: matched, error: mErr } = await q.limit(50000);
   if (mErr) return json({ error: mErr.message }, 500);

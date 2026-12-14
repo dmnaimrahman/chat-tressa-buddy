@@ -11,15 +11,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Supabase Health Endpoint
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
+          if [ -z "$SUPABASE_URL" ]; then
+            echo "VITE_SUPABASE_URL secret is not configured; skipping keep-alive ping."
+            exit 0
+          fi
           echo "Pinging TRESSA Chat Buddy Supabase Edge Function..."
-          STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "https://oruagjdhyaudlzneyrac.supabase.co/functions/v1/health-ping" || true)
+          STATUS=$(curl -s -o /tmp/health.json -w "%{http_code}" "${SUPABASE_URL}/functions/v1/health-ping" || true)
           echo "health-ping HTTP status: $STATUS"
           cat /tmp/health.json || true
-          if [ "$STATUS" -ne 200 ]; then
+          if [ "$STATUS" -ne 200 ] && [ -n "$SUPABASE_ANON_KEY" ]; then
             echo "Fallback: pinging Supabase REST API..."
-            curl -sf "https://oruagjdhyaudlzneyrac.supabase.co/rest/v1/" \
-              -H "apikey: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9ydWFnamRoeWF1ZGx6bmV5cmFjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc5MDAwODgsImV4cCI6MjA5MzQ3NjA4OH0.dcuUvYXcXifsSa05yjYYsiO0HQqGBceewrMWe84A_GA' }}" \
+            curl -sf "${SUPABASE_URL}/rest/v1/" \
+              -H "apikey: ${SUPABASE_ANON_KEY}" \
               > /dev/null
           fi
           echo "Supabase keep-alive completed at $(date -u)"

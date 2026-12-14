@@ -1,5 +1,5 @@
 // Admin/Cron: classify customers' lead_status by reading their FB/IG conversations
-// via Graph API v21.0 and asking Gemini / OpenRouter / Lovable AI to evaluate the chat.
+// via Graph API v21.0 and asking Google Gemini API (gemini-2.5-flash) to evaluate the chat.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { decryptSecret } from "../_shared/fb-crypto.ts";
 
@@ -12,7 +12,6 @@ const GRAPH_VERSION = "v21.0";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY") ?? "";
 
 function json(b: unknown, status = 200) {
   return new Response(JSON.stringify(b), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -87,8 +86,13 @@ const CATEGORIES = ["ordered", "hot_lead", "potential", "info_seeker", "not_inte
 
 async function classifyWithAI(name: string | null, msgs: { from: string; text: string }[]) {
   if (!msgs.length) return { status: "intake", reason: "no messages" };
+  const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
+  if (!GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY is not configured. Set it via `supabase secrets set GEMINI_API_KEY=...`.");
+  }
+
   const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
-  const sys = `You analyse TRESSA (Bangladesh international fashion pre-order & ready-stock brand) Facebook/Instagram Page chats (Bangla, Banglish & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY via the tool call.
+  const sys = `You analyse TRESSA (Bangladesh international fashion pre-order & ready-stock brand) Facebook/Instagram Page chats (Bangla, Banglish & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY a JSON object with "status" and "reason".
 
 TRESSA ORDER RULES:
 - Pre-order requires 30% advance payment (20-25 days delivery). Ready stock requires 130 BDT delivery charge advance (72 hours delivery).
@@ -101,76 +105,65 @@ STRICT CLASSIFICATION RULES:
 - "hot_lead": Customer SHARED order details (name, address, phone, size, qty, product code like PT/MT/LT/MD/JT/SH) but NO payment proof and NO Page confirmation yet.
 - "potential": Clear buying intent without full order details ("ami nibo", "I will order", "kivabe order korbo", "advance koto", asking to order later).
 - "info_seeker": Only asking price/size/availability/delivery time without committing to buy.
-- "not_interested": Customer declined ("no", "lagbe na", "too expensive", "delivery time onek beshi", "thanks not now").
+- "not_interested": Customer explicitly or politely declined / opted out ("na", "nah", "lagbe na", "lagbena", "dorkar nai", "no", "nope", "not interested", "order korbo na", "kinbo na", "nibo na", "chai na", "bad den", "bondho koren", "too expensive", "delivery time onek beshi", "thanks not now", "না", "লাগবে না", "দরকার নাই", "অর্ডার করব না", "কিনব না", "বাদ দেন", or asked to stop messaging). Any clear refusal MUST be classified as "not_interested" so the customer is permanently excluded from future follow-ups.
 - "intake": No real conversation — only greeting / sticker / single hi / auto-comment trigger with no reply.
 
 When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
 
-  const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-  const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY");
-  const useGemini = !!GEMINI_API_KEY;
-  const useOpenRouter = !useGemini && !!OPENROUTER_API_KEY;
-  const geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-  const endpoint = useGemini
-    ? geminiEndpoint
-    : useOpenRouter
-    ? "https://openrouter.ai/api/v1/chat/completions"
-    : "https://ai.gateway.lovable.dev/v1/chat/completions";
-  const apiKey = useGemini ? GEMINI_API_KEY : useOpenRouter ? OPENROUTER_API_KEY : LOVABLE_API_KEY;
-  if (!apiKey) throw new Error("No AI API key configured (set GEMINI_API_KEY, OPENROUTER_API_KEY, or LOVABLE_API_KEY)");
-  const model = useGemini ? "gemini-2.5-flash" : "google/gemini-2.5-flash";
-
-  async function doCall(url: string, key: string, mdl: string) {
-    return fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-        ...(url.includes("openrouter.ai") ? { "HTTP-Referer": "https://chat-tressa-buddy.vercel.app", "X-Title": "TRESSA Lead Classifier" } : {}),
+  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  const resp = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": GEMINI_API_KEY,
+    },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: sys }],
       },
-      body: JSON.stringify({
-        model: mdl,
-        messages: [
-          { role: "system", content: sys },
-          { role: "user", content: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
-        ],
-        tools: [{
-          type: "function",
-          function: {
-            name: "set_lead_status",
-            description: "Classify the lead based on full conversation",
-            parameters: {
-              type: "object",
-              properties: {
-                status: { type: "string", enum: [...CATEGORIES] },
-                reason: { type: "string", description: "Short justification (1 sentence)" },
-              },
-              required: ["status", "reason"],
-              additionalProperties: false,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            status: {
+              type: "STRING",
+              enum: [...CATEGORIES],
+            },
+            reason: {
+              type: "STRING",
+              description: "Short justification (1 sentence)",
             },
           },
-        }],
-        tool_choice: { type: "function", function: { name: "set_lead_status" } },
-      }),
-    });
-  }
+          required: ["status", "reason"],
+        },
+      },
+    }),
+  });
 
-  let resp = await doCall(endpoint, apiKey, model);
-  if (useGemini && !resp.ok && OPENROUTER_API_KEY) {
-    console.log(`Gemini failed (${resp.status}), falling back to OpenRouter`);
-    resp = await doCall("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "google/gemini-2.5-flash");
-  }
-  if (!resp.ok && LOVABLE_API_KEY && (useGemini || useOpenRouter)) {
-    console.log(`Provider failed (${resp.status}), falling back to Lovable AI`);
-    resp = await doCall("https://ai.gateway.lovable.dev/v1/chat/completions", LOVABLE_API_KEY, "google/gemini-2.5-flash");
-  }
   if (resp.status === 429) throw new Error("rate_limited");
-  if (resp.status === 402) throw new Error("ai_credits_exhausted");
-  if (!resp.ok) throw new Error(`AI ${resp.status}: ${await resp.text()}`);
+  if (resp.status === 402 || resp.status === 403) throw new Error("gemini_api_forbidden_or_quota_exceeded");
+  if (!resp.ok) throw new Error(`Gemini API ${resp.status}: ${await resp.text()}`);
+
   const j: any = await resp.json();
-  const args = j.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-  if (!args) throw new Error("no tool call");
-  return JSON.parse(args);
+  const rawText: string | undefined = j?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) throw new Error("empty Gemini response");
+
+  const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+  const parsed = JSON.parse(cleaned);
+  return {
+    status: typeof parsed?.status === "string" ? parsed.status : "intake",
+    reason: typeof parsed?.reason === "string" ? parsed.reason : "AI classification completed",
+  };
 }
 
 Deno.serve(async (req) => {
@@ -204,7 +197,7 @@ Deno.serve(async (req) => {
     const onlyIntake: boolean = body.only_intake ?? false;
 
     let q = sb.from("customers")
-      .select("id, fb_psid, name, platform, lead_status, last_interaction, last_analyzed_at")
+      .select("id, fb_psid, name, platform, lead_status, last_interaction, last_analyzed_at, do_not_contact")
       .order("last_interaction", { ascending: false });
     if (customerIds?.length) q = q.in("id", customerIds);
     else {
@@ -220,6 +213,13 @@ Deno.serve(async (req) => {
       if (!c.last_interaction) return false;
       return new Date(c.last_interaction) > new Date(c.last_analyzed_at);
     });
+
+    if (!Deno.env.get("GEMINI_API_KEY")) {
+      return json(
+        { error: "GEMINI_API_KEY is not configured. Set it via `supabase secrets set GEMINI_API_KEY=...` in your Supabase project." },
+        503,
+      );
+    }
 
     const token = await getPageToken(sb);
     const pageId = await getPageId(sb);
@@ -244,12 +244,33 @@ Deno.serve(async (req) => {
       try {
         const msgs = await fetchMessagesForPsid(pageId, igUserId, token, c.fb_psid, c.platform);
         const r = await classifyWithAI(c.name, msgs);
-        const newStatus = CATEGORIES.includes(r.status) ? r.status : "intake";
-        await sb.from("customers").update({
+        const newStatus = (CATEGORIES as readonly string[]).includes(r.status) ? r.status : "intake";
+        const nowIso = new Date().toISOString();
+        const updatePayload: Record<string, unknown> = {
           lead_status: newStatus,
           ai_reason: r.reason,
-          last_analyzed_at: new Date().toISOString(),
-        }).eq("id", c.id);
+          last_analyzed_at: nowIso,
+        };
+        if (newStatus === "not_interested") {
+          updatePayload.do_not_contact = true;
+          if (!c.do_not_contact) {
+            updatePayload.opt_out_reason = "ai_detected_refusal";
+            updatePayload.opt_out_at = nowIso;
+          }
+        }
+        await sb.from("customers").update(updatePayload).eq("id", c.id);
+
+        if (newStatus === "not_interested") {
+          await sb
+            .from("campaign_recipients")
+            .update({
+              status: "skipped",
+              skip_reason: "ai_detected_refusal",
+              error_msg: "Customer opted out",
+            })
+            .eq("customer_id", c.id)
+            .eq("status", "pending");
+        }
 
         if (newStatus !== c.lead_status) {
           await sb.from("lead_status_history").insert({

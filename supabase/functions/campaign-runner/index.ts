@@ -2,6 +2,7 @@
 // Meta Graph API v21.0 + FB & IG support + encrypted app_config token + strict policy guardrails
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { decryptSecret } from "../_shared/fb-crypto.ts";
+import { EXCLUDED_FOLLOWUP_STATUSES } from "../_shared/opt-out.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -183,16 +184,67 @@ Deno.serve(async (req) => {
         (!cust.marketing_optin_expires_at || new Date(cust.marketing_optin_expires_at).getTime() > nowMs);
       const hasOtnToken = !!cust.opted_in_otn && !!cust.otn_token;
 
-      // Strict Meta Policy Compliance Checks
+      // HARD GUARDRAIL 1: Permanent Do-Not-Contact / Opt-Out exclusion
+      if (cust.do_not_contact === true) {
+        await sb.from("campaign_recipients").update({
+          status: "skipped",
+          skip_reason: "customer_opted_out",
+          error_msg: "Customer opted out",
+        }).eq("id", r.id);
+        skipped++;
+        continue;
+      }
+
+      // HARD GUARDRAIL 2: Never send follow-ups to ordered / converted / not_interested / not_potential
+      if (
+        c.msg_type !== "tag_post_purchase" &&
+        (EXCLUDED_FOLLOWUP_STATUSES as readonly string[]).includes(cust.lead_status)
+      ) {
+        await sb.from("campaign_recipients").update({
+          status: "skipped",
+          skip_reason: "excluded_lead_status",
+          error_msg: `Excluded lead status: ${cust.lead_status}`,
+        }).eq("id", r.id);
+        skipped++;
+        continue;
+      }
+
+      // HARD GUARDRAIL 3: Enforce >=24h cooldown between follow-ups
+      if (c.msg_type !== "tag_post_purchase" && cust.last_followup_at) {
+        const sinceLastFollowupMs = nowMs - new Date(cust.last_followup_at).getTime();
+        if (sinceLastFollowupMs < 24 * 3600 * 1000) {
+          await sb.from("campaign_recipients").update({
+            status: "skipped",
+            skip_reason: "followup_cooldown_24h",
+            error_msg: "Cooldown active (<24h since last follow-up)",
+          }).eq("id", r.id);
+          skipped++;
+          continue;
+        }
+      }
+
+      // Strict Meta 2026 Policy Compliance Checks
       if (c.msg_type === "24h_window") {
         if (!has24h) {
-          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "24h_expired" }).eq("id", r.id);
+          const isOrganicGt24h = !hasAd7d;
+          await sb.from("campaign_recipients").update({
+            status: "skipped",
+            skip_reason: isOrganicGt24h ? "organic_gt_24h_manual_only" : "24h_expired",
+            error_msg: isOrganicGt24h
+              ? "Organic >24h: manual follow-up only"
+              : "24h window expired",
+          }).eq("id", r.id);
           skipped++;
           continue;
         }
       } else if (c.msg_type === "ad_7d_window") {
-        if (!hasAd7d && !has24h) {
-          await sb.from("campaign_recipients").update({ status: "skipped", skip_reason: "ad_7d_expired" }).eq("id", r.id);
+        // Meta 2026 compliance: >24h auto-send via RESPONSE is ONLY allowed when ad_window_expires_at > now()
+        if (!has24h && !hasAd7d) {
+          await sb.from("campaign_recipients").update({
+            status: "skipped",
+            skip_reason: "organic_gt_24h_manual_only",
+            error_msg: "Organic >24h: manual follow-up only",
+          }).eq("id", r.id);
           skipped++;
           continue;
         }
@@ -228,7 +280,8 @@ Deno.serve(async (req) => {
       }
 
       if (sandbox || c.dry_run) {
-        await sb.from("campaign_recipients").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", r.id);
+        const sentIso = new Date().toISOString();
+        await sb.from("campaign_recipients").update({ status: "sent", sent_at: sentIso }).eq("id", r.id);
         await sb.from("message_logs").insert({
           customer_id: cust.id,
           campaign_id: c.id,
@@ -238,7 +291,11 @@ Deno.serve(async (req) => {
           policy_used: c.msg_type,
           fb_message_id: "sandbox",
         });
-        await sb.from("customers").update({ last_message_sent_at: new Date().toISOString() }).eq("id", cust.id);
+        await sb.from("customers").update({
+          last_message_sent_at: sentIso,
+          last_followup_at: sentIso,
+          followup_stage: Number(cust.followup_stage ?? 0) + 1,
+        }).eq("id", cust.id);
         if (c.msg_type === "otn" && !hasMarketingToken) {
           await sb.from("customers").update({ otn_token: null, opted_in_otn: false }).eq("id", cust.id);
         }
@@ -271,7 +328,8 @@ Deno.serve(async (req) => {
         );
         const json: any = await resp.json().catch(() => ({}));
         if (resp.ok && json.message_id) {
-          await sb.from("campaign_recipients").update({ status: "sent", sent_at: new Date().toISOString() }).eq("id", r.id);
+          const sentIso = new Date().toISOString();
+          await sb.from("campaign_recipients").update({ status: "sent", sent_at: sentIso }).eq("id", r.id);
           await sb.from("message_logs").insert({
             customer_id: cust.id,
             campaign_id: c.id,
@@ -281,18 +339,37 @@ Deno.serve(async (req) => {
             policy_used: c.msg_type,
             fb_message_id: json.message_id,
           });
-          await sb.from("customers").update({ last_message_sent_at: new Date().toISOString() }).eq("id", cust.id);
+          await sb.from("customers").update({
+            last_message_sent_at: sentIso,
+            last_followup_at: sentIso,
+            followup_stage: Number(cust.followup_stage ?? 0) + 1,
+          }).eq("id", cust.id);
           if (c.msg_type === "otn" && !hasMarketingToken) {
             await sb.from("customers").update({ otn_token: null, opted_in_otn: false }).eq("id", cust.id);
           }
           sent++;
         } else {
           const code = String(json?.error?.code ?? resp.status);
+          const subcode = json?.error?.error_subcode != null ? String(json.error.error_subcode) : "";
           const msg = json?.error?.message ?? "send failed";
           if (code === "613") { pauseReason = "rate_limit_613"; break; }
           if (code === "190") { pauseReason = "token_expired_190"; break; }
-          await sb.from("campaign_recipients").update({ status: "failed", error_code: code, error_msg: msg }).eq("id", r.id);
-          failed++;
+          if (code === "10" || subcode === "2018278") {
+            // Outside allowed messaging window — mark failed cleanly without retry
+            await sb.from("campaign_recipients").update({
+              status: "failed",
+              error_code: subcode ? `${code}/${subcode}` : code,
+              error_msg: `Window expired (Meta ${code}${subcode ? `/${subcode}` : ""}): ${msg}`,
+            }).eq("id", r.id);
+            failed++;
+          } else {
+            await sb.from("campaign_recipients").update({
+              status: "failed",
+              error_code: subcode ? `${code}/${subcode}` : code,
+              error_msg: msg,
+            }).eq("id", r.id);
+            failed++;
+          }
         }
       } catch (e: any) {
         await sb.from("campaign_recipients").update({ status: "failed", error_msg: e.message ?? String(e) }).eq("id", r.id);

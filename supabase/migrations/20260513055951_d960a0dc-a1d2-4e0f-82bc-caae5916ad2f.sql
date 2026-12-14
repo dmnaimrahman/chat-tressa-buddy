@@ -1,5 +1,8 @@
--- Unschedule the auto-sync cron job
-SELECT cron.unschedule('auto-sync-fb-customers');
+-- Unschedule the auto-sync cron job if it exists
+DO $$
+BEGIN
+  PERFORM cron.unschedule(jobname) FROM cron.job WHERE jobname = 'auto-sync-fb-customers';
+END $$;
 
 -- Add a system_shutdown flag to app_config
 ALTER TABLE public.app_config ADD COLUMN IF NOT EXISTS system_shutdown boolean NOT NULL DEFAULT false;

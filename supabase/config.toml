@@ -1,4 +1,4 @@
-project_id = "oruagjdhyaudlzneyrac"
+# Project ID is managed automatically via `supabase link --project-ref <your-project-ref>`
 
 [functions.fb-webhook]
 verify_jwt = false

@@ -16,9 +16,23 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { LEAD_COLORS, LEAD_LABELS, LEAD_STATUSES, downloadCsv, fmtDhaka, maskPsid, relTime, type LeadStatus } from "@/lib/msgflow";
+import {
+  LEAD_COLORS,
+  LEAD_LABELS,
+  LEAD_STATUSES,
+  IDLE_DAY_CHIPS,
+  WINDOW_ELIGIBILITY_CHIPS,
+  getIdleDayBounds,
+  downloadCsv,
+  fmtDhaka,
+  maskPsid,
+  relTime,
+  type LeadStatus,
+  type IdleDayBucket,
+  type WindowEligibilityFilter,
+} from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, History, BellRing } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, BellRing, ShieldOff, ShieldCheck } from "lucide-react";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
@@ -57,6 +71,8 @@ export default function Customers() {
   const [customFrom, setCustomFrom] = useState<string>("");
   const [customTo, setCustomTo] = useState<string>("");
   const [windowFilter, setWindowFilter] = useState<"all" | "active" | "expired">("all");
+  const [idleDayFilter, setIdleDayFilter] = useState<IdleDayBucket>("all");
+  const [eligibilityFilter, setEligibilityFilter] = useState<WindowEligibilityFilter>("all");
   const [otnFilter, setOtnFilter] = useState<"all" | "yes" | "no">("all");
   const [platformFilter, setPlatformFilter] = useState<"all" | "facebook" | "instagram">("all");
   const [pageSize, setPageSize] = useState(25);
@@ -89,6 +105,12 @@ export default function Customers() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   function applyDateFilter(q: any) {
+    if (idleDayFilter !== "all") {
+      const bounds = getIdleDayBounds(idleDayFilter);
+      if (bounds.gte) q = q.gte("last_interaction", bounds.gte);
+      if (bounds.lte) q = q.lte("last_interaction", bounds.lte);
+      return q;
+    }
     if (time === "custom") {
       if (customFrom) q = q.gte("last_interaction", new Date(customFrom).toISOString());
       if (customTo) q = q.lte("last_interaction", new Date(customTo + "T23:59:59").toISOString());
@@ -99,10 +121,23 @@ export default function Customers() {
     return q;
   }
 
+  function applyEligibilityFilter(q: any) {
+    const nowIso = new Date().toISOString();
+    if (eligibilityFilter === "24h_active") {
+      q = q.gt("window_expires_at", nowIso).eq("do_not_contact", false);
+    } else if (eligibilityFilter === "ad_7d_safe") {
+      q = q.gt("ad_window_expires_at", nowIso).eq("do_not_contact", false);
+    } else if (eligibilityFilter === "dnc") {
+      q = q.eq("do_not_contact", true);
+    }
+    return q;
+  }
+
   function buildQuery(forCount = false) {
     let q = supabase.from("customers").select(forCount ? "*" : "*", forCount ? { count: "exact", head: true } : { count: "exact" });
     if (statuses.length) q = q.in("lead_status", statuses);
     q = applyDateFilter(q);
+    q = applyEligibilityFilter(q);
     if (windowFilter === "active") q = q.gt("window_expires_at", new Date().toISOString());
     if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
     if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
@@ -149,7 +184,7 @@ export default function Customers() {
     supabase.from("app_config").select("sandbox_mode").limit(1).maybeSingle()
       .then(({ data }) => setSandboxOn(!!data?.sandbox_mode));
   }, []);
-  useEffect(() => { loadPage(0); setAllFilteredSelected(false); /* eslint-disable-next-line */ }, [statuses, time, customFrom, customTo, windowFilter, otnFilter, platformFilter, pageSize]);
+  useEffect(() => { loadPage(0); setAllFilteredSelected(false); /* eslint-disable-next-line */ }, [statuses, time, customFrom, customTo, windowFilter, idleDayFilter, eligibilityFilter, otnFilter, platformFilter, pageSize]);
 
   const matchedCount = total;
 
@@ -161,6 +196,7 @@ export default function Customers() {
     let q = supabase.from("customers").select("id");
     if (statuses.length) q = q.in("lead_status", statuses);
     q = applyDateFilter(q);
+    q = applyEligibilityFilter(q);
     if (windowFilter === "active") q = q.gt("window_expires_at", new Date().toISOString());
     if (windowFilter === "expired") q = q.lte("window_expires_at", new Date().toISOString());
     if (otnFilter === "yes") q = q.eq("opted_in_otn", true);
@@ -168,6 +204,25 @@ export default function Customers() {
     if (platformFilter !== "all") q = q.eq("platform", platformFilter);
     const { data } = await q.limit(10000);
     return (data ?? []).map((r: any) => r.id);
+  }
+
+  async function toggleDnc(customer: any) {
+    const nextDnc = !customer.do_not_contact;
+    const nowIso = new Date().toISOString();
+    const patch = nextDnc
+      ? { do_not_contact: true, opt_out_reason: "admin_manual", opt_out_at: nowIso }
+      : { do_not_contact: false, opt_out_reason: null, opt_out_at: null, opt_out_trigger_text: null };
+    const { error } = await supabase.from("customers").update(patch).eq("id", customer.id);
+    if (error) return toast.error(error.message);
+    if (nextDnc) {
+      await supabase
+        .from("campaign_recipients")
+        .update({ status: "skipped", skip_reason: "admin_marked_dnc", error_msg: "Customer opted out" })
+        .eq("customer_id", customer.id)
+        .eq("status", "pending");
+    }
+    toast.success(nextDnc ? "Marked as Do Not Contact (permanently excluded)" : "Removed Do Not Contact flag");
+    loadPage(page);
   }
 
   async function bulkSetStatus(s: LeadStatus) {
@@ -486,6 +541,49 @@ export default function Customers() {
         </div>
 
         <div>
+          {/* Idle Day & Window Eligibility Quick Filter Chips */}
+          <Card className="mb-3">
+            <CardContent className="p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground mr-1">Idle Day Filter:</span>
+                {IDLE_DAY_CHIPS.map((chip) => {
+                  const activeChip = idleDayFilter === chip.v;
+                  return (
+                    <Button
+                      key={chip.v}
+                      size="sm"
+                      variant={activeChip ? "default" : "outline"}
+                      className="h-7 px-2.5 text-xs"
+                      title={chip.hint}
+                      onClick={() => setIdleDayFilter(chip.v)}
+                    >
+                      {chip.l}
+                    </Button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground mr-1">Window Eligibility:</span>
+                {WINDOW_ELIGIBILITY_CHIPS.map((chip) => {
+                  const activeChip = eligibilityFilter === chip.v;
+                  const isDnc = chip.v === "dnc";
+                  return (
+                    <Button
+                      key={chip.v}
+                      size="sm"
+                      variant={activeChip ? (isDnc ? "destructive" : "default") : "outline"}
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setEligibilityFilter(chip.v)}
+                    >
+                      {isDnc && <ShieldOff className="h-3 w-3 mr-1" />}
+                      {chip.l}
+                    </Button>
+                  );
+                })}
+              </div>
+            </CardContent>
+          </Card>
+
           {(selectedIds.length > 0 || allFilteredSelected) && (
             <Card className="mb-3">
               <CardContent className="p-3 flex flex-wrap items-center gap-2">
@@ -560,15 +658,16 @@ export default function Customers() {
                     <th className="text-left p-3">24h Window</th>
                     <th className="text-left p-3">OTN</th>
                     <th className="text-left p-3">Tags</th>
+                    <th className="text-right p-3">DNC</th>
                   </tr>
                 </thead>
                 <tbody>
                   {loading && rows.length === 0 ? (
                     Array.from({ length: 6 }).map((_, i) => (
-                      <tr key={i} className="border-t"><td colSpan={8} className="p-3"><Skeleton className="h-6 w-full" /></td></tr>
+                      <tr key={i} className="border-t"><td colSpan={9} className="p-3"><Skeleton className="h-6 w-full" /></td></tr>
                     ))
                   ) : rows.length === 0 ? (
-                    <tr><td colSpan={8} className="p-12 text-center text-muted-foreground">
+                    <tr><td colSpan={9} className="p-12 text-center text-muted-foreground">
                       <div className="text-base font-medium mb-1">No customers match these filters</div>
                       <div className="text-sm">Try clearing filters or import a CSV.</div>
                     </td></tr>
@@ -577,7 +676,7 @@ export default function Customers() {
                     const active = r.window_expires_at && new Date(r.window_expires_at).getTime() > nowMs;
                     const ad7dActive = r.ad_window_expires_at && new Date(r.ad_window_expires_at).getTime() > nowMs;
                     return (
-                      <tr key={r.id} className="border-t hover:bg-muted/30 cursor-pointer" onClick={(e) => {
+                      <tr key={r.id} className={`border-t hover:bg-muted/30 cursor-pointer ${r.do_not_contact ? "bg-destructive/5" : ""}`} onClick={(e) => {
                         const target = e.target as HTMLElement;
                         if (target.closest("input,button,a")) return;
                         setOpenId(r.id);
@@ -586,9 +685,12 @@ export default function Customers() {
                           <Checkbox checked={!!selected[r.id]} onCheckedChange={(v) => setSelected({ ...selected, [r.id]: !!v })} />
                         </td>
                         <td className="p-3 font-medium">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className={`h-2 w-2 rounded-full ${r.platform === "instagram" ? "bg-pink-500" : "bg-blue-500"}`} title={r.platform} />
-                            {r.name ?? <span className="text-muted-foreground">Unknown User</span>}
+                            <span>{r.name ?? <span className="text-muted-foreground">Unknown User</span>}</span>
+                            {r.do_not_contact && (
+                              <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-5">DNC / Declined</Badge>
+                            )}
                           </div>
                         </td>
                         <td className="p-3 font-mono text-xs text-muted-foreground">{maskPsid(r.fb_psid)}</td>
@@ -603,6 +705,17 @@ export default function Customers() {
                         </td>
                         <td className="p-3 text-xs">{r.opted_in_otn ? "Yes" : "No"}</td>
                         <td className="p-3 text-xs">{r.tags?.length ? r.tags.join(", ") : <span className="text-muted-foreground">—</span>}</td>
+                        <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
+                          <Button
+                            size="sm"
+                            variant={r.do_not_contact ? "destructive" : "ghost"}
+                            className="h-7 px-2 text-xs"
+                            title={r.do_not_contact ? "Unmark Do Not Contact" : "Mark as Do Not Contact"}
+                            onClick={() => toggleDnc(r)}
+                          >
+                            {r.do_not_contact ? <><ShieldCheck className="h-3.5 w-3.5 mr-1" /> Unblock</> : <><ShieldOff className="h-3.5 w-3.5 mr-1" /> DNC</>}
+                          </Button>
+                        </td>
                       </tr>
                     );
                   })}
@@ -779,6 +892,27 @@ function CustomerDrawer({ id, onClose, onChanged }: { id: string | null; onClose
     setC({ ...c, tags: next });
   }
 
+  async function toggleDrawerDnc() {
+    if (!c || !id) return;
+    const nextDnc = !c.do_not_contact;
+    const nowIso = new Date().toISOString();
+    const patch = nextDnc
+      ? { do_not_contact: true, opt_out_reason: "admin_manual", opt_out_at: nowIso }
+      : { do_not_contact: false, opt_out_reason: null, opt_out_at: null, opt_out_trigger_text: null };
+    const { error } = await supabase.from("customers").update(patch).eq("id", id);
+    if (error) return toast.error(error.message);
+    if (nextDnc) {
+      await supabase
+        .from("campaign_recipients")
+        .update({ status: "skipped", skip_reason: "admin_marked_dnc", error_msg: "Customer opted out" })
+        .eq("customer_id", id)
+        .eq("status", "pending");
+    }
+    setC({ ...c, ...patch });
+    toast.success(nextDnc ? "Marked as Do Not Contact" : "Removed Do Not Contact");
+    onChanged();
+  }
+
   if (!id || !c) return <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}><SheetContent /></Sheet>;
 
   const initials = (c.name ?? "U U").split(" ").map((s: string) => s[0]).slice(0, 2).join("").toUpperCase();
@@ -790,12 +924,38 @@ function CustomerDrawer({ id, onClose, onChanged }: { id: string | null; onClose
           <SheetTitle>Customer Details</SheetTitle>
         </SheetHeader>
         <div className="mt-4 space-y-5">
-          <div className="flex items-center gap-3">
-            <div className="h-12 w-12 rounded-full bg-primary text-primary-foreground grid place-items-center font-semibold">{initials}</div>
-            <div>
-              <div className="font-semibold">{c.name ?? "Unknown User"}</div>
-              <div className="text-xs font-mono text-muted-foreground">{c.fb_psid}</div>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="h-12 w-12 rounded-full bg-primary text-primary-foreground grid place-items-center font-semibold">{initials}</div>
+              <div>
+                <div className="font-semibold flex items-center gap-2">
+                  {c.name ?? "Unknown User"}
+                  {c.do_not_contact && <Badge variant="destructive" className="text-[10px]">DNC / Declined</Badge>}
+                </div>
+                <div className="text-xs font-mono text-muted-foreground">{c.fb_psid}</div>
+              </div>
             </div>
+            <Button
+              size="sm"
+              variant={c.do_not_contact ? "outline" : "destructive"}
+              onClick={toggleDrawerDnc}
+            >
+              {c.do_not_contact ? <><ShieldCheck className="h-3.5 w-3.5 mr-1" /> Unmark DNC</> : <><ShieldOff className="h-3.5 w-3.5 mr-1" /> Mark DNC</>}
+            </Button>
+          </div>
+
+          {c.do_not_contact && (
+            <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs space-y-1">
+              <div className="font-semibold text-destructive">Do Not Contact — Permanently Excluded from Follow-Ups</div>
+              {c.opt_out_reason && <div>Reason: <span className="font-mono">{c.opt_out_reason}</span></div>}
+              {c.opt_out_at && <div>Opted out: {fmtDhaka(c.opt_out_at)}</div>}
+              {c.opt_out_trigger_text && <div>Trigger message: "{c.opt_out_trigger_text}"</div>}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 text-xs rounded-md border bg-muted/30 p-2.5">
+            <div><span className="text-muted-foreground">Follow-up stage:</span> <b>{c.followup_stage ?? 0}</b></div>
+            <div><span className="text-muted-foreground">Last follow-up:</span> <b>{c.last_followup_at ? relTime(c.last_followup_at) : "Never"}</b></div>
           </div>
 
           <div>

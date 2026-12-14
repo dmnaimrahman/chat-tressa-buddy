@@ -11,9 +11,18 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
-import { LEAD_LABELS, LEAD_STATUSES, fmtDhaka, type LeadStatus } from "@/lib/msgflow";
+import {
+  EXCLUDED_FOLLOWUP_STATUSES,
+  IDLE_DAY_CHIPS,
+  LEAD_LABELS,
+  LEAD_STATUSES,
+  fmtDhaka,
+  getIdleDayBounds,
+  type IdleDayBucket,
+  type LeadStatus,
+} from "@/lib/msgflow";
 import { toast } from "sonner";
-import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ShieldOff, XCircle } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, Cell } from "recharts";
 
 const MSG_TYPES = [
@@ -54,6 +63,8 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
   const [msgType, setMsgType] = useState("24h_window");
 
   const [leadStatuses, setLeadStatuses] = useState<LeadStatus[]>([]);
+  const [idleDayBucket, setIdleDayBucket] = useState<IdleDayBucket>("all");
+  const [windowEligibility, setWindowEligibility] = useState<"all" | "24h_active" | "ad_7d_safe">("all");
   const [time, setTime] = useState("7d");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -70,13 +81,16 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
   const [activeWindowCount, setActiveWindowCount] = useState(0);
   const [adWindowCount, setAdWindowCount] = useState(0);
   const [optedInCount, setOptedInCount] = useState(0);
+  const [dncExcludedCount, setDncExcludedCount] = useState(0);
+  const [organicGt24hCount, setOrganicGt24hCount] = useState(0);
   const [skippedRecent, setSkippedRecent] = useState(0);
   const [breakdown, setBreakdown] = useState<{ name: string; value: number; key: string }[]>([]);
   const [busy, setBusy] = useState(false);
 
   function reset() {
     setStep(1); setName(""); setMessage(""); setMsgType("24h_window");
-    setLeadStatuses([]); setTime("7d"); setFrom(""); setTo(""); setExcludeDays(30);
+    setLeadStatuses([]); setIdleDayBucket("all"); setWindowEligibility("all");
+    setTime("7d"); setFrom(""); setTo(""); setExcludeDays(30);
     setScheduleNow(true); setScheduledAt(""); setBatchSize(200); setIntervalMin(60); setDelayMs(80); setDryRun(false);
   }
 
@@ -85,36 +99,77 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
     if (!open || step < 2) return;
     let cancel = false;
     (async () => {
-      let q = supabase.from("customers").select("id, lead_status, window_expires_at, ad_window_expires_at, opted_in_otn, marketing_optin_token");
+      let q = supabase
+        .from("customers")
+        .select("id, lead_status, do_not_contact, last_followup_at, window_expires_at, ad_window_expires_at, opted_in_otn, marketing_optin_token");
       if (leadStatuses.length) q = q.in("lead_status", leadStatuses);
-      const start = rangeStart(time, from);
-      if (start) q = q.gte("last_interaction", start);
-      if (time === "custom" && to) q = q.lte("last_interaction", to);
+      if (idleDayBucket !== "all") {
+        const bounds = getIdleDayBounds(idleDayBucket);
+        if (bounds.gte) q = q.gte("last_interaction", bounds.gte);
+        if (bounds.lte) q = q.lte("last_interaction", bounds.lte);
+      } else {
+        const start = rangeStart(time, from);
+        if (start) q = q.gte("last_interaction", start);
+        if (time === "custom" && to) q = q.lte("last_interaction", to);
+      }
       const { data } = await q.limit(50000);
       if (cancel) return;
-      const matched = data ?? [];
+      const rawMatched = data ?? [];
+      const now = Date.now();
+      const excludedStatusSet = new Set<string>(EXCLUDED_FOLLOWUP_STATUSES);
+
+      // Count DNC / excluded leads automatically filtered out
+      let dncOrExcluded = 0;
+      const eligible = rawMatched.filter((m) => {
+        if (m.do_not_contact) { dncOrExcluded++; return false; }
+        if (msgType !== "tag_post_purchase" && excludedStatusSet.has(m.lead_status)) {
+          dncOrExcluded++;
+          return false;
+        }
+        if (msgType === "tag_post_purchase" && m.lead_status !== "ordered") {
+          dncOrExcluded++;
+          return false;
+        }
+        if (windowEligibility === "24h_active") {
+          if (!m.window_expires_at || new Date(m.window_expires_at).getTime() <= now) return false;
+        } else if (windowEligibility === "ad_7d_safe") {
+          if (!m.ad_window_expires_at || new Date(m.ad_window_expires_at).getTime() <= now) return false;
+        }
+        return true;
+      });
+
       let skipped = 0;
-      if (excludeDays > 0 && matched.length) {
+      if (excludeDays > 0 && eligible.length) {
         const since = new Date(Date.now() - excludeDays * 86400000).toISOString();
-        const ids = matched.map((m) => m.id);
+        const ids = eligible.map((m) => m.id);
         const { data: recent } = await supabase
           .from("campaign_recipients").select("customer_id").eq("status", "sent").gte("sent_at", since).in("customer_id", ids);
         const set = new Set((recent ?? []).map((r) => r.customer_id));
-        skipped = matched.filter((m) => set.has(m.id)).length;
+        skipped = eligible.filter((m) => set.has(m.id)).length;
       }
-      const now = Date.now();
-      setMatchCount(matched.length);
+
+      const active24 = eligible.filter((m) => m.window_expires_at && new Date(m.window_expires_at).getTime() > now).length;
+      const adSafe = eligible.filter((m) => (m.ad_window_expires_at && new Date(m.ad_window_expires_at).getTime() > now) || (m.window_expires_at && new Date(m.window_expires_at).getTime() > now)).length;
+      const organicGt24 = eligible.filter((m) => {
+        const has24 = !!m.window_expires_at && new Date(m.window_expires_at).getTime() > now;
+        const hasAd = !!m.ad_window_expires_at && new Date(m.ad_window_expires_at).getTime() > now;
+        return !has24 && !hasAd;
+      }).length;
+
+      setDncExcludedCount(dncOrExcluded);
+      setMatchCount(eligible.length);
       setSkippedRecent(skipped);
-      setActiveWindowCount(matched.filter((m) => m.window_expires_at && new Date(m.window_expires_at).getTime() > now).length);
-      setAdWindowCount(matched.filter((m) => (m.ad_window_expires_at && new Date(m.ad_window_expires_at).getTime() > now) || (m.window_expires_at && new Date(m.window_expires_at).getTime() > now)).length);
-      setOptedInCount(matched.filter((m) => m.opted_in_otn || !!m.marketing_optin_token).length);
+      setActiveWindowCount(active24);
+      setAdWindowCount(adSafe);
+      setOrganicGt24hCount(organicGt24);
+      setOptedInCount(eligible.filter((m) => m.opted_in_otn || !!m.marketing_optin_token).length);
       const counts: Record<string, number> = {};
       LEAD_STATUSES.forEach((k) => (counts[k] = 0));
-      matched.forEach((m) => { counts[m.lead_status] = (counts[m.lead_status] ?? 0) + 1; });
+      eligible.forEach((m) => { counts[m.lead_status] = (counts[m.lead_status] ?? 0) + 1; });
       setBreakdown(LEAD_STATUSES.map((k) => ({ key: k, name: LEAD_LABELS[k], value: counts[k] })).filter((b) => b.value > 0));
     })();
     return () => { cancel = true; };
-  }, [open, step, leadStatuses, time, from, to, excludeDays]);
+  }, [open, step, leadStatuses, idleDayBucket, windowEligibility, time, from, to, excludeDays, msgType]);
 
   const charsLeft = 2000 - message.length;
   const reach = Math.max(0, matchCount - skippedRecent);
@@ -147,7 +202,12 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
   async function saveDraft() {
     setBusy(true);
     const segment_config = {
-      lead_statuses: leadStatuses, time_range: time, date_from: from || null, date_to: to || null,
+      lead_statuses: leadStatuses,
+      days_ago_bucket: idleDayBucket,
+      window_eligibility: windowEligibility,
+      time_range: time,
+      date_from: from || null,
+      date_to: to || null,
       exclude_received_days: excludeDays,
     };
     const { error } = await supabase.from("campaigns").insert({
@@ -165,7 +225,12 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
     if (!allOk) return;
     setBusy(true);
     const segment_config = {
-      lead_statuses: leadStatuses, time_range: time, date_from: from || null, date_to: to || null,
+      lead_statuses: leadStatuses,
+      days_ago_bucket: idleDayBucket,
+      window_eligibility: windowEligibility,
+      time_range: time,
+      date_from: from || null,
+      date_to: to || null,
       exclude_received_days: excludeDays,
     };
     const { data: created, error } = await supabase.from("campaigns").insert({
@@ -243,23 +308,89 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
 
         {step === 2 && (
           <div className="space-y-4">
+            {/* Idle Day Filter Chips */}
+            <div className="space-y-1.5">
+              <Label>Idle Day Filter (Follow-Up Bucket)</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {IDLE_DAY_CHIPS.map((chip) => (
+                  <Button
+                    key={chip.v}
+                    type="button"
+                    size="sm"
+                    variant={idleDayBucket === chip.v ? "default" : "outline"}
+                    className="h-7 px-2.5 text-xs"
+                    title={chip.hint}
+                    onClick={() => setIdleDayBucket(chip.v)}
+                  >
+                    {chip.l}
+                    {chip.hint && <span className="ml-1 opacity-70 text-[10px]">({chip.hint})</span>}
+                  </Button>
+                ))}
+              </div>
+              {(idleDayBucket === "day_2" || idleDayBucket === "day_4" || idleDayBucket === "day_5_6") && msgType === "24h_window" && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2">
+                  <span>Day 2–6 follow-ups require the 7-Day Ad Window to auto-send safely under Meta 2026 policy.</span>
+                  <Button type="button" size="sm" variant="outline" className="h-6 text-[11px]" onClick={() => setMsgType("ad_7d_window")}>
+                    Switch to 7d Ad Window
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {/* Window Eligibility Chips */}
+            <div className="space-y-1.5">
+              <Label>Window Eligibility</Label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  { v: "all", l: "All Eligible" },
+                  { v: "24h_active", l: "24h Active" },
+                  { v: "ad_7d_safe", l: "7d Ad Window (Auto-Safe)" },
+                ] as const).map((chip) => (
+                  <Button
+                    key={chip.v}
+                    type="button"
+                    size="sm"
+                    variant={windowEligibility === chip.v ? "default" : "outline"}
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => setWindowEligibility(chip.v)}
+                  >
+                    {chip.l}
+                  </Button>
+                ))}
+                <Badge variant="outline" className="text-xs border-destructive/40 text-destructive bg-destructive/5 gap-1 h-7">
+                  <ShieldOff className="h-3 w-3" />
+                  Opted Out / DNC &amp; Excluded: {dncExcludedCount} auto-excluded
+                </Badge>
+              </div>
+            </div>
+
             <div>
               <Label>Lead statuses</Label>
               <div className="grid grid-cols-2 gap-2 mt-1.5">
-                {LEAD_STATUSES.map((s) => (
-                  <label key={s} className="flex items-center gap-2 p-2 border rounded-md cursor-pointer text-sm">
-                    <Checkbox checked={leadStatuses.includes(s)} onCheckedChange={(v) => setLeadStatuses(v ? [...leadStatuses, s] : leadStatuses.filter((x) => x !== s))} />
-                    {LEAD_LABELS[s]}
-                  </label>
-                ))}
+                {LEAD_STATUSES.map((s) => {
+                  const hardExcluded = msgType !== "tag_post_purchase" && (EXCLUDED_FOLLOWUP_STATUSES as readonly string[]).includes(s);
+                  return (
+                    <label key={s} className={`flex items-center justify-between gap-2 p-2 border rounded-md text-sm ${hardExcluded ? "opacity-50 cursor-not-allowed bg-muted/40" : "cursor-pointer"}`}>
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          disabled={hardExcluded}
+                          checked={!hardExcluded && leadStatuses.includes(s)}
+                          onCheckedChange={(v) => setLeadStatuses(v ? [...leadStatuses, s] : leadStatuses.filter((x) => x !== s))}
+                        />
+                        <span>{LEAD_LABELS[s]}</span>
+                      </div>
+                      {hardExcluded && <span className="text-[10px] text-muted-foreground">Auto-excluded</span>}
+                    </label>
+                  );
+                })}
               </div>
-              <div className="text-xs text-muted-foreground mt-1">Empty = include all statuses.</div>
+              <div className="text-xs text-muted-foreground mt-1">Empty = include all eligible statuses (Ordered, Converted, Not Interested &amp; DNC are always excluded from follow-ups).</div>
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <Label>Last interaction</Label>
-                <Select value={time} onValueChange={setTime}>
+                <Label>Last interaction {idleDayBucket !== "all" ? "(overridden by Idle Day Filter)" : ""}</Label>
+                <Select value={time} onValueChange={setTime} disabled={idleDayBucket !== "all"}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>{TIME_RANGES.map((r) => <SelectItem key={r.v} value={r.v}>{r.l}</SelectItem>)}</SelectContent>
                 </Select>
@@ -268,7 +399,7 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
                 <Label>Exclude received in last (days)</Label>
                 <Input type="number" min={0} value={excludeDays} onChange={(e) => setExcludeDays(Number(e.target.value || 0))} />
               </div>
-              {time === "custom" && (
+              {idleDayBucket === "all" && time === "custom" && (
                 <>
                   <div><Label>From</Label><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
                   <div><Label>To</Label><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></div>
@@ -276,11 +407,11 @@ export default function CampaignBuilder({ open, onOpenChange, onCreated }: { ope
               )}
             </div>
 
-            <div className="rounded-lg border p-3 bg-muted/30 text-sm">
-              <div><span className="font-semibold">{matchCount}</span> customers match • <span className="text-muted-foreground">{skippedRecent} will be skipped (already received a campaign)</span></div>
-              {msgType === "24h_window" && <div className="text-xs text-muted-foreground mt-1">Only <b>{activeWindowCount}</b> of {matchCount} have an active 24h window. Others will be auto-skipped.</div>}
-              {msgType === "ad_7d_window" && <div className="text-xs text-muted-foreground mt-1"><b>{adWindowCount}</b> of {matchCount} are inside the 7-day Click-to-Messenger/IG Ad window or 24h window.</div>}
-              {(msgType === "otn" || msgType === "marketing_optin") && <div className="text-xs text-muted-foreground mt-1"><b>{optedInCount}</b> of {matchCount} have opted in to notifications.</div>}
+            <div className="rounded-lg border p-3 bg-muted/30 text-sm space-y-1">
+              <div><span className="font-semibold">{matchCount}</span> eligible customers match • <span className="text-muted-foreground">{skippedRecent} will be skipped (already received a campaign)</span></div>
+              {msgType === "24h_window" && <div className="text-xs text-muted-foreground">Only <b>{activeWindowCount}</b> of {matchCount} have an active 24h window. Others will be auto-skipped.</div>}
+              {msgType === "ad_7d_window" && <div className="text-xs text-muted-foreground"><b>{adWindowCount}</b> of {matchCount} are inside the 7-day Click-to-Messenger/IG Ad window or 24h window. {organicGt24hCount > 0 && <span className="text-amber-600 dark:text-amber-400">({organicGt24hCount} organic &gt;24h will be skipped: manual follow-up only)</span>}</div>}
+              {(msgType === "otn" || msgType === "marketing_optin") && <div className="text-xs text-muted-foreground"><b>{optedInCount}</b> of {matchCount} have opted in to notifications.</div>}
             </div>
 
             {breakdown.length > 0 && (

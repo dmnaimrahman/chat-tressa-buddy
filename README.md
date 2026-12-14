@@ -172,23 +172,46 @@ BRAND COLORS TO USE:
 
 - Text: #f5f5f5 (primary), #a3a3a3 (secondary)
 
-This project was built with [Lovable](https://lovable.dev).
+---
 
-## Build with Lovable
+## Local Development
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/a67fbb5f-3662-4e90-b525-661ed99b2e73).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+Requires Node.js 18+ and npm.
 
 ```sh
 git clone <this-repository-url>
-cd <repository-name>
-npm i
+cd chat-tressa-buddy
+cp .env.example .env
+# Fill in VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, and VITE_SUPABASE_PROJECT_ID in .env
+npm install
 npm run dev
 ```
+
+## Standalone Deployment (Supabase CLI + Vercel)
+
+### 1. Backend (Supabase)
+
+1. Create a new project in the [Supabase Dashboard](https://supabase.com/dashboard).
+2. Link this repository and push database migrations:
+   ```sh
+   npx supabase login
+   npx supabase link --project-ref <YOUR_PROJECT_REF>
+   npx supabase db push
+   ```
+3. Set required Edge Function secrets:
+   ```sh
+   npx supabase secrets set GEMINI_API_KEY=<YOUR_GEMINI_API_KEY>
+   ```
+4. Deploy Edge Functions:
+   ```sh
+   npx supabase functions deploy
+   ```
+
+### 2. Frontend (Vercel)
+
+1. Import this repository in [Vercel](https://vercel.com) (Vite preset is detected automatically).
+2. Add the following Environment Variables in Vercel Project Settings:
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_PUBLISHABLE_KEY`
+   - `VITE_SUPABASE_PROJECT_ID`
+3. Deploy — Vercel will run `npm run build` and serve `dist/`.

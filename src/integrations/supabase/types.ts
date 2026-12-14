@@ -166,15 +166,19 @@ export type Database = {
       }
       customers: {
         Row: {
+          ad_referral_ad_id: string | null
           ad_referral_id: string | null
           ad_window_expires_at: string | null
           ai_reason: string | null
           created_at: string
+          do_not_contact: boolean
           fb_psid: string
           first_interaction: string | null
+          followup_stage: number
           id: string
           last_analyzed_at: string | null
           last_campaign_id: string | null
+          last_followup_at: string | null
           last_interaction: string | null
           last_message_sent_at: string | null
           lead_status: string
@@ -182,6 +186,9 @@ export type Database = {
           marketing_optin_token: string | null
           name: string | null
           notes: string | null
+          opt_out_at: string | null
+          opt_out_reason: string | null
+          opt_out_trigger_text: string | null
           opted_in_otn: boolean
           otn_token: string | null
           platform: string
@@ -189,15 +196,19 @@ export type Database = {
           window_expires_at: string | null
         }
         Insert: {
+          ad_referral_ad_id?: string | null
           ad_referral_id?: string | null
           ad_window_expires_at?: string | null
           ai_reason?: string | null
           created_at?: string
+          do_not_contact?: boolean
           fb_psid: string
           first_interaction?: string | null
+          followup_stage?: number
           id?: string
           last_analyzed_at?: string | null
           last_campaign_id?: string | null
+          last_followup_at?: string | null
           last_interaction?: string | null
           last_message_sent_at?: string | null
           lead_status?: string
@@ -205,6 +216,9 @@ export type Database = {
           marketing_optin_token?: string | null
           name?: string | null
           notes?: string | null
+          opt_out_at?: string | null
+          opt_out_reason?: string | null
+          opt_out_trigger_text?: string | null
           opted_in_otn?: boolean
           otn_token?: string | null
           platform?: string
@@ -212,15 +226,19 @@ export type Database = {
           window_expires_at?: string | null
         }
         Update: {
+          ad_referral_ad_id?: string | null
           ad_referral_id?: string | null
           ad_window_expires_at?: string | null
           ai_reason?: string | null
           created_at?: string
+          do_not_contact?: boolean
           fb_psid?: string
           first_interaction?: string | null
+          followup_stage?: number
           id?: string
           last_analyzed_at?: string | null
           last_campaign_id?: string | null
+          last_followup_at?: string | null
           last_interaction?: string | null
           last_message_sent_at?: string | null
           lead_status?: string
@@ -228,6 +246,9 @@ export type Database = {
           marketing_optin_token?: string | null
           name?: string | null
           notes?: string | null
+          opt_out_at?: string | null
+          opt_out_reason?: string | null
+          opt_out_trigger_text?: string | null
           opted_in_otn?: boolean
           otn_token?: string | null
           platform?: string
