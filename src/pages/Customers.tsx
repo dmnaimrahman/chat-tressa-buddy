@@ -32,7 +32,7 @@ import {
   type WindowEligibilityFilter,
 } from "@/lib/msgflow";
 import { toast } from "sonner";
-import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, BellRing, ShieldOff, ShieldCheck } from "lucide-react";
+import { Upload, Download, Filter, X, RefreshCw, Sparkles, MessageSquare, BellRing, ShieldOff, ShieldCheck, PauseCircle, PlayCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import Papa from "papaparse";
 import PageNav from "@/components/PageNav";
@@ -675,6 +675,7 @@ export default function Customers() {
                     const nowMs = Date.now();
                     const active = r.window_expires_at && new Date(r.window_expires_at).getTime() > nowMs;
                     const ad7dActive = r.ad_window_expires_at && new Date(r.ad_window_expires_at).getTime() > nowMs;
+                    const aiPaused = r.ai_paused_until && new Date(r.ai_paused_until).getTime() > nowMs;
                     return (
                       <tr key={r.id} className={`border-t hover:bg-muted/30 cursor-pointer ${r.do_not_contact ? "bg-destructive/5" : ""}`} onClick={(e) => {
                         const target = e.target as HTMLElement;
@@ -690,6 +691,15 @@ export default function Customers() {
                             <span>{r.name ?? <span className="text-muted-foreground">Unknown User</span>}</span>
                             {r.do_not_contact && (
                               <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-5">DNC / Declined</Badge>
+                            )}
+                            {aiPaused && (
+                              <Badge
+                                variant="outline"
+                                className="text-[10px] px-1.5 py-0 h-5 border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                title={`AI paused until ${fmtDhaka(r.ai_paused_until, "dd MMM, hh:mm a")}`}
+                              >
+                                AI Paused
+                              </Badge>
                             )}
                           </div>
                         </td>
@@ -913,9 +923,21 @@ function CustomerDrawer({ id, onClose, onChanged }: { id: string | null; onClose
     onChanged();
   }
 
+  async function toggleAiPause() {
+    if (!c || !id) return;
+    const isPaused = !!(c.ai_paused_until && new Date(c.ai_paused_until).getTime() > Date.now());
+    const nextPausedUntil = isPaused ? null : new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const { error } = await supabase.from("customers").update({ ai_paused_until: nextPausedUntil }).eq("id", id);
+    if (error) return toast.error(error.message);
+    setC({ ...c, ai_paused_until: nextPausedUntil });
+    toast.success(isPaused ? "AI resumed for this customer" : "AI paused for 1 hour");
+    onChanged();
+  }
+
   if (!id || !c) return <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}><SheetContent /></Sheet>;
 
   const initials = (c.name ?? "U U").split(" ").map((s: string) => s[0]).slice(0, 2).join("").toUpperCase();
+  const aiPaused = !!(c.ai_paused_until && new Date(c.ai_paused_until).getTime() > Date.now());
 
   return (
     <Sheet open={!!id} onOpenChange={(o) => !o && onClose()}>
@@ -924,24 +946,50 @@ function CustomerDrawer({ id, onClose, onChanged }: { id: string | null; onClose
           <SheetTitle>Customer Details</SheetTitle>
         </SheetHeader>
         <div className="mt-4 space-y-5">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-3">
               <div className="h-12 w-12 rounded-full bg-primary text-primary-foreground grid place-items-center font-semibold">{initials}</div>
               <div>
-                <div className="font-semibold flex items-center gap-2">
+                <div className="font-semibold flex items-center gap-2 flex-wrap">
                   {c.name ?? "Unknown User"}
                   {c.do_not_contact && <Badge variant="destructive" className="text-[10px]">DNC / Declined</Badge>}
+                  {aiPaused && (
+                    <Badge
+                      variant="outline"
+                      className="text-[10px] border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                    >
+                      AI Paused
+                    </Badge>
+                  )}
                 </div>
                 <div className="text-xs font-mono text-muted-foreground">{c.fb_psid}</div>
+                {aiPaused && (
+                  <div className="text-[11px] text-amber-700 dark:text-amber-300 mt-0.5">
+                    AI paused until {fmtDhaka(c.ai_paused_until, "dd MMM, hh:mm a")}
+                  </div>
+                )}
               </div>
             </div>
-            <Button
-              size="sm"
-              variant={c.do_not_contact ? "outline" : "destructive"}
-              onClick={toggleDrawerDnc}
-            >
-              {c.do_not_contact ? <><ShieldCheck className="h-3.5 w-3.5 mr-1" /> Unmark DNC</> : <><ShieldOff className="h-3.5 w-3.5 mr-1" /> Mark DNC</>}
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={toggleAiPause}
+              >
+                {aiPaused ? (
+                  <><PlayCircle className="h-3.5 w-3.5 mr-1" /> Resume AI</>
+                ) : (
+                  <><PauseCircle className="h-3.5 w-3.5 mr-1" /> Pause AI (1h)</>
+                )}
+              </Button>
+              <Button
+                size="sm"
+                variant={c.do_not_contact ? "outline" : "destructive"}
+                onClick={toggleDrawerDnc}
+              >
+                {c.do_not_contact ? <><ShieldCheck className="h-3.5 w-3.5 mr-1" /> Unmark DNC</> : <><ShieldOff className="h-3.5 w-3.5 mr-1" /> Mark DNC</>}
+              </Button>
+            </div>
           </div>
 
           {c.do_not_contact && (

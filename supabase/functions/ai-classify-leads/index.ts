@@ -3,6 +3,12 @@
 // Tier 1: Groq -> Tier 2: OpenRouter Free -> Tier 3: Google Gemini (gemini-2.5-flash).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { decryptSecret } from "../_shared/fb-crypto.ts";
+import {
+  generateAICompletion,
+  hasAnyAIProviderKey,
+  parseAIJsonObject,
+  type ProviderName,
+} from "../_shared/ai-provider.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -85,19 +91,11 @@ async function fetchMessagesForPsid(
 
 const CATEGORIES = ["ordered", "hot_lead", "potential", "info_seeker", "not_interested", "intake"] as const;
 
-type ProviderName = "groq" | "openrouter" | "gemini";
-
 interface ClassificationResult {
   status: string;
   reason: string;
   provider: ProviderName | null;
 }
-
-const GROQ_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"] as const;
-const OPENROUTER_MODELS = [
-  "openrouter/free",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-] as const;
 
 const SYSTEM_PROMPT = `You analyse TRESSA (Bangladesh international fashion pre-order & ready-stock brand) Facebook/Instagram Page chats (Bangla, Banglish & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY a JSON object with "status" and "reason".
 
@@ -117,201 +115,20 @@ STRICT CLASSIFICATION RULES:
 
 When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
 
-function parseAIJson(rawText: string): { status: string; reason: string } {
-  const cleaned = rawText
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  let jsonStr = cleaned;
-  const firstBrace = cleaned.indexOf("{");
-  const lastBrace = cleaned.lastIndexOf("}");
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    jsonStr = cleaned.slice(firstBrace, lastBrace + 1);
-  }
-  const parsed = JSON.parse(jsonStr);
-  return {
-    status: typeof parsed?.status === "string" ? parsed.status : "intake",
-    reason: typeof parsed?.reason === "string" ? parsed.reason : "AI classification completed",
-  };
-}
-
-function isExhaustingStatus(status: number): boolean {
-  return status === 429 || status === 402 || status === 401 || status === 403;
-}
-
-async function callGroq(
-  apiKey: string,
-  userPrompt: string,
-  exhaustedProviders: Set<string>,
-): Promise<{ status: string; reason: string }> {
-  let lastErr = "no Groq models available";
-  for (const model of GROQ_MODELS) {
-    const modelKey = `groq:${model}`;
-    if (exhaustedProviders.has(modelKey)) continue;
-
-    const resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: userPrompt },
-        ],
-      }),
-    });
-
-    if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-      exhaustedProviders.add("groq");
-      throw new Error(`Groq auth/quota ${resp.status}`);
-    }
-    if (resp.status === 429 || resp.status === 404) {
-      exhaustedProviders.add(modelKey);
-      lastErr = `Groq ${model} HTTP ${resp.status}`;
-      continue;
-    }
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => "");
-      lastErr = `Groq ${model} ${resp.status}: ${txt.slice(0, 160)}`;
-      continue;
-    }
-
-    const j: any = await resp.json();
-    const rawText: string | undefined = j?.choices?.[0]?.message?.content;
-    if (!rawText) {
-      lastErr = `empty Groq ${model} response`;
-      continue;
-    }
-    return parseAIJson(rawText);
-  }
-
-  if (GROQ_MODELS.every((m) => exhaustedProviders.has(`groq:${m}`))) {
-    exhaustedProviders.add("groq");
-  }
-  throw new Error(lastErr);
-}
-
-async function callOpenRouter(
-  apiKey: string,
-  userPrompt: string,
-  exhaustedProviders: Set<string>,
-): Promise<{ status: string; reason: string }> {
-  let lastErr = "no OpenRouter models available";
-  for (const model of OPENROUTER_MODELS) {
-    const modelKey = `openrouter:${model}`;
-    if (exhaustedProviders.has(modelKey)) continue;
-
-    const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-        "HTTP-Referer": "https://chat-tressa-buddy.vercel.app",
-        "X-Title": "TRESSA MsgFlow",
-      },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: userPrompt },
-        ],
-      }),
-    });
-
-    if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
-      exhaustedProviders.add("openrouter");
-      throw new Error(`OpenRouter auth/quota ${resp.status}`);
-    }
-    if (resp.status === 429 || resp.status === 404) {
-      exhaustedProviders.add(modelKey);
-      lastErr = `OpenRouter ${model} HTTP ${resp.status}`;
-      continue;
-    }
-    if (!resp.ok) {
-      const txt = await resp.text().catch(() => "");
-      lastErr = `OpenRouter ${model} ${resp.status}: ${txt.slice(0, 160)}`;
-      continue;
-    }
-
-    const j: any = await resp.json();
-    const rawText: string | undefined = j?.choices?.[0]?.message?.content;
-    if (!rawText) {
-      lastErr = `empty OpenRouter ${model} response`;
-      continue;
-    }
-    return parseAIJson(rawText);
-  }
-
-  if (OPENROUTER_MODELS.every((m) => exhaustedProviders.has(`openrouter:${m}`))) {
-    exhaustedProviders.add("openrouter");
-  }
-  throw new Error(lastErr);
-}
-
-async function callGemini(
-  apiKey: string,
-  userPrompt: string,
-  exhaustedProviders: Set<string>,
-): Promise<{ status: string; reason: string }> {
-  const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-goog-api-key": apiKey,
+const GEMINI_CLASSIFICATION_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    status: {
+      type: "STRING",
+      enum: [...CATEGORIES],
     },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: SYSTEM_PROMPT }],
-      },
-      contents: [
-        {
-          role: "user",
-          parts: [{ text: userPrompt }],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: {
-            status: {
-              type: "STRING",
-              enum: [...CATEGORIES],
-            },
-            reason: {
-              type: "STRING",
-              description: "Short justification (1 sentence)",
-            },
-          },
-          required: ["status", "reason"],
-        },
-      },
-    }),
-  });
-
-  if (isExhaustingStatus(resp.status)) {
-    exhaustedProviders.add("gemini");
-    throw new Error(`Gemini auth/quota/rate_limit ${resp.status}`);
-  }
-  if (!resp.ok) {
-    const txt = await resp.text().catch(() => "");
-    throw new Error(`Gemini API ${resp.status}: ${txt.slice(0, 160)}`);
-  }
-
-  const j: any = await resp.json();
-  const rawText: string | undefined = j?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) throw new Error("empty Gemini response");
-
-  return parseAIJson(rawText);
-}
+    reason: {
+      type: "STRING",
+      description: "Short justification (1 sentence)",
+    },
+  },
+  required: ["status", "reason"],
+};
 
 async function classifyWithAI(
   name: string | null,
@@ -323,33 +140,21 @@ async function classifyWithAI(
   const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
   const userPrompt = `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}`;
 
-  const providers: Array<{
-    name: ProviderName;
-    key: string | undefined;
-    fn: (apiKey: string, prompt: string, exhausted: Set<string>) => Promise<{ status: string; reason: string }>;
-  }> = [
-    { name: "groq", key: Deno.env.get("GROQ_API_KEY"), fn: callGroq },
-    { name: "openrouter", key: Deno.env.get("OPENROUTER_API_KEY"), fn: callOpenRouter },
-    { name: "gemini", key: Deno.env.get("GEMINI_API_KEY"), fn: callGemini },
-  ];
+  const completion = await generateAICompletion({
+    systemPrompt: SYSTEM_PROMPT,
+    messages: [{ role: "user", content: userPrompt }],
+    mode: "json",
+    temperature: 0.1,
+    geminiResponseSchema: GEMINI_CLASSIFICATION_SCHEMA,
+    exhaustedProviders,
+  });
 
-  const failures: string[] = [];
-
-  for (const p of providers) {
-    if (!p.key || exhaustedProviders.has(p.name)) continue;
-    try {
-      const res = await p.fn(p.key, userPrompt, exhaustedProviders);
-      return { ...res, provider: p.name };
-    } catch (e) {
-      failures.push(`${p.name}: ${(e as Error).message}`);
-    }
-  }
-
-  throw new Error(
-    failures.length
-      ? `All AI providers failed (${failures.join(" | ")})`
-      : "No available AI providers (all configured providers exhausted or unconfigured)",
-  );
+  const parsed = parseAIJsonObject<{ status?: unknown; reason?: unknown }>(completion.text);
+  return {
+    status: typeof parsed?.status === "string" ? parsed.status : "intake",
+    reason: typeof parsed?.reason === "string" ? parsed.reason : "AI classification completed",
+    provider: completion.provider,
+  };
 }
 
 Deno.serve(async (req) => {
@@ -400,7 +205,7 @@ Deno.serve(async (req) => {
       return new Date(c.last_interaction) > new Date(c.last_analyzed_at);
     });
 
-    if (!Deno.env.get("GROQ_API_KEY") && !Deno.env.get("OPENROUTER_API_KEY") && !Deno.env.get("GEMINI_API_KEY")) {
+    if (!hasAnyAIProviderKey()) {
       return json(
         {
           error:

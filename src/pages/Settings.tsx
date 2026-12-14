@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
@@ -13,7 +14,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Trash2, Plus, Webhook, Copy } from "lucide-react";
+import { Trash2, Plus, Webhook, Copy, Bot } from "lucide-react";
 
 export default function Settings() {
   const [cfg, setCfg] = useState<any>(null);
@@ -26,8 +27,22 @@ export default function Settings() {
   const [appSecretInput, setAppSecretInput] = useState("");
 
   async function loadCfg() {
-    const { data } = await supabase.from("app_config").select("id, fb_page_id, webhook_verify_token, sandbox_mode, system_shutdown").limit(1).maybeSingle();
-    setCfg(data ?? { fb_page_id: "", webhook_verify_token: "", sandbox_mode: true, system_shutdown: false });
+    const { data } = await supabase
+      .from("app_config")
+      .select("id, fb_page_id, webhook_verify_token, sandbox_mode, system_shutdown, ai_auto_reply_enabled, ai_human_handover_minutes, ai_system_prompt")
+      .limit(1)
+      .maybeSingle();
+    setCfg(
+      data ?? {
+        fb_page_id: "",
+        webhook_verify_token: "",
+        sandbox_mode: true,
+        system_shutdown: false,
+        ai_auto_reply_enabled: false,
+        ai_human_handover_minutes: 60,
+        ai_system_prompt: "",
+      }
+    );
   }
   async function loadAdmins() {
     const { data, error } = await supabase.functions.invoke("list-admins");
@@ -42,11 +57,15 @@ export default function Settings() {
 
   async function saveCfg() {
     setBusy(true);
+    const handoverMins = Math.max(1, Math.min(1440, Number(cfg.ai_human_handover_minutes) || 60));
     const payload = {
       fb_page_id: cfg.fb_page_id || null,
       webhook_verify_token: cfg.webhook_verify_token || null,
       sandbox_mode: !!cfg.sandbox_mode,
       system_shutdown: !!cfg.system_shutdown,
+      ai_auto_reply_enabled: !!cfg.ai_auto_reply_enabled,
+      ai_human_handover_minutes: handoverMins,
+      ai_system_prompt: cfg.ai_system_prompt?.trim() ? cfg.ai_system_prompt : null,
       updated_at: new Date().toISOString(),
     };
     let error;
@@ -188,6 +207,70 @@ export default function Settings() {
                 </div>
                 <Switch checked={!!cfg.system_shutdown} onCheckedChange={(v) => setCfg({ ...cfg, system_shutdown: v })} />
               </label>
+              <div className="flex justify-end">
+                <Button onClick={saveCfg} disabled={busy}>{busy ? "Saving…" : "Save settings"}</Button>
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base flex items-center gap-2"><Bot className="h-4 w-4" /> AI Live Auto-Reply Agent</CardTitle>
+          <CardDescription>Configure real-time AI sales replies for Messenger & Instagram, human handover pause, and the TRESSA knowledge base.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!cfg ? <Skeleton className="h-40" /> : (
+            <>
+              <label className="flex items-center justify-between p-3 border rounded-lg cursor-pointer">
+                <div className="pr-4">
+                  <div className="font-medium text-sm flex items-center gap-2">
+                    AI Live Auto-Reply
+                    <Badge variant={cfg.ai_auto_reply_enabled ? "default" : "secondary"} className="text-[10px]">
+                      {cfg.ai_auto_reply_enabled ? "ON" : "OFF"}
+                    </Badge>
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    When ON, TRESSA AI replies to incoming Messenger &amp; IG messages in real time using 3-tier failover: Groq → OpenRouter → Gemini.
+                  </div>
+                </div>
+                <Switch
+                  checked={!!cfg.ai_auto_reply_enabled}
+                  onCheckedChange={(v) => setCfg({ ...cfg, ai_auto_reply_enabled: v })}
+                />
+              </label>
+
+              <div className="space-y-1.5 max-w-sm">
+                <Label htmlFor="ai-handover-minutes">Human Handover Auto-Pause (minutes)</Label>
+                <Input
+                  id="ai-handover-minutes"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={cfg.ai_human_handover_minutes ?? 60}
+                  onChange={(e) => setCfg({ ...cfg, ai_human_handover_minutes: e.target.value })}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Automatically pauses AI for this customer whenever a human admin replies in Meta Business Suite.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ai-system-prompt">TRESSA Sales Agent Knowledge Base &amp; Prompt</Label>
+                <Textarea
+                  id="ai-system-prompt"
+                  rows={12}
+                  value={cfg.ai_system_prompt ?? ""}
+                  onChange={(e) => setCfg({ ...cfg, ai_system_prompt: e.target.value })}
+                  placeholder="Edit TRESSA prices, pre-order rules, delivery charges, or active offers here. Leave blank to use the built-in default TRESSA prompt."
+                  className="font-mono text-xs leading-relaxed min-h-[240px]"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Customizes the live sales agent instructions, pricing, pre-order policies, and offers without redeploying.
+                </p>
+              </div>
+
               <div className="flex justify-end">
                 <Button onClick={saveCfg} disabled={busy}>{busy ? "Saving…" : "Save settings"}</Button>
               </div>

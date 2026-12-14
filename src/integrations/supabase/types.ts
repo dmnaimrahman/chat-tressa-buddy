@@ -16,6 +16,9 @@ export type Database = {
     Tables: {
       app_config: {
         Row: {
+          ai_auto_reply_enabled: boolean
+          ai_human_handover_minutes: number
+          ai_system_prompt: string | null
           fb_app_secret_enc: string | null
           fb_page_id: string | null
           fb_page_token_enc: string | null
@@ -27,6 +30,9 @@ export type Database = {
           webhook_verify_token: string | null
         }
         Insert: {
+          ai_auto_reply_enabled?: boolean
+          ai_human_handover_minutes?: number
+          ai_system_prompt?: string | null
           fb_app_secret_enc?: string | null
           fb_page_id?: string | null
           fb_page_token_enc?: string | null
@@ -38,6 +44,9 @@ export type Database = {
           webhook_verify_token?: string | null
         }
         Update: {
+          ai_auto_reply_enabled?: boolean
+          ai_human_handover_minutes?: number
+          ai_system_prompt?: string | null
           fb_app_secret_enc?: string | null
           fb_page_id?: string | null
           fb_page_token_enc?: string | null
@@ -169,6 +178,7 @@ export type Database = {
           ad_referral_ad_id: string | null
           ad_referral_id: string | null
           ad_window_expires_at: string | null
+          ai_paused_until: string | null
           ai_reason: string | null
           created_at: string
           do_not_contact: boolean
@@ -199,6 +209,7 @@ export type Database = {
           ad_referral_ad_id?: string | null
           ad_referral_id?: string | null
           ad_window_expires_at?: string | null
+          ai_paused_until?: string | null
           ai_reason?: string | null
           created_at?: string
           do_not_contact?: boolean
@@ -229,6 +240,7 @@ export type Database = {
           ad_referral_ad_id?: string | null
           ad_referral_id?: string | null
           ad_window_expires_at?: string | null
+          ai_paused_until?: string | null
           ai_reason?: string | null
           created_at?: string
           do_not_contact?: boolean
