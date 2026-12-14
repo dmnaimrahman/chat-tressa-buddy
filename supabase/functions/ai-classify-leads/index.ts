@@ -1,5 +1,6 @@
 // Admin/Cron: classify customers' lead_status by reading their FB/IG conversations
-// via Graph API v21.0 and asking Google Gemini API (gemini-2.5-flash) to evaluate the chat.
+// via Graph API v21.0 and evaluating chats with a 3-Tier Automatic Failover AI Chain:
+// Tier 1: Groq -> Tier 2: OpenRouter Free -> Tier 3: Google Gemini (gemini-2.5-flash).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { decryptSecret } from "../_shared/fb-crypto.ts";
 
@@ -84,15 +85,21 @@ async function fetchMessagesForPsid(
 
 const CATEGORIES = ["ordered", "hot_lead", "potential", "info_seeker", "not_interested", "intake"] as const;
 
-async function classifyWithAI(name: string | null, msgs: { from: string; text: string }[]) {
-  if (!msgs.length) return { status: "intake", reason: "no messages" };
-  const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-  if (!GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is not configured. Set it via `supabase secrets set GEMINI_API_KEY=...`.");
-  }
+type ProviderName = "groq" | "openrouter" | "gemini";
 
-  const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
-  const sys = `You analyse TRESSA (Bangladesh international fashion pre-order & ready-stock brand) Facebook/Instagram Page chats (Bangla, Banglish & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY a JSON object with "status" and "reason".
+interface ClassificationResult {
+  status: string;
+  reason: string;
+  provider: ProviderName | null;
+}
+
+const GROQ_MODELS = ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"] as const;
+const OPENROUTER_MODELS = [
+  "openrouter/free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+] as const;
+
+const SYSTEM_PROMPT = `You analyse TRESSA (Bangladesh international fashion pre-order & ready-stock brand) Facebook/Instagram Page chats (Bangla, Banglish & English mixed) and classify the customer's lead status. Read the FULL conversation. Return ONLY a JSON object with "status" and "reason".
 
 TRESSA ORDER RULES:
 - Pre-order requires 30% advance payment (20-25 days delivery). Ready stock requires 130 BDT delivery charge advance (72 hours delivery).
@@ -110,23 +117,163 @@ STRICT CLASSIFICATION RULES:
 
 When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-digit number without payment context is NOT proof — only count it as ordered if the message clearly mentions bkash/nagad/rocket/payment/advance/সেন্ড/পাঠাইছি.`;
 
+function parseAIJson(rawText: string): { status: string; reason: string } {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  let jsonStr = cleaned;
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    jsonStr = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  const parsed = JSON.parse(jsonStr);
+  return {
+    status: typeof parsed?.status === "string" ? parsed.status : "intake",
+    reason: typeof parsed?.reason === "string" ? parsed.reason : "AI classification completed",
+  };
+}
+
+function isExhaustingStatus(status: number): boolean {
+  return status === 429 || status === 402 || status === 401 || status === 403;
+}
+
+async function callGroq(
+  apiKey: string,
+  userPrompt: string,
+  exhaustedProviders: Set<string>,
+): Promise<{ status: string; reason: string }> {
+  let lastErr = "no Groq models available";
+  for (const model of GROQ_MODELS) {
+    const modelKey = `groq:${model}`;
+    if (exhaustedProviders.has(modelKey)) continue;
+
+    const resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+
+    if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
+      exhaustedProviders.add("groq");
+      throw new Error(`Groq auth/quota ${resp.status}`);
+    }
+    if (resp.status === 429 || resp.status === 404) {
+      exhaustedProviders.add(modelKey);
+      lastErr = `Groq ${model} HTTP ${resp.status}`;
+      continue;
+    }
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      lastErr = `Groq ${model} ${resp.status}: ${txt.slice(0, 160)}`;
+      continue;
+    }
+
+    const j: any = await resp.json();
+    const rawText: string | undefined = j?.choices?.[0]?.message?.content;
+    if (!rawText) {
+      lastErr = `empty Groq ${model} response`;
+      continue;
+    }
+    return parseAIJson(rawText);
+  }
+
+  if (GROQ_MODELS.every((m) => exhaustedProviders.has(`groq:${m}`))) {
+    exhaustedProviders.add("groq");
+  }
+  throw new Error(lastErr);
+}
+
+async function callOpenRouter(
+  apiKey: string,
+  userPrompt: string,
+  exhaustedProviders: Set<string>,
+): Promise<{ status: string; reason: string }> {
+  let lastErr = "no OpenRouter models available";
+  for (const model of OPENROUTER_MODELS) {
+    const modelKey = `openrouter:${model}`;
+    if (exhaustedProviders.has(modelKey)) continue;
+
+    const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+        "HTTP-Referer": "https://chat-tressa-buddy.vercel.app",
+        "X-Title": "TRESSA MsgFlow",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+
+    if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
+      exhaustedProviders.add("openrouter");
+      throw new Error(`OpenRouter auth/quota ${resp.status}`);
+    }
+    if (resp.status === 429 || resp.status === 404) {
+      exhaustedProviders.add(modelKey);
+      lastErr = `OpenRouter ${model} HTTP ${resp.status}`;
+      continue;
+    }
+    if (!resp.ok) {
+      const txt = await resp.text().catch(() => "");
+      lastErr = `OpenRouter ${model} ${resp.status}: ${txt.slice(0, 160)}`;
+      continue;
+    }
+
+    const j: any = await resp.json();
+    const rawText: string | undefined = j?.choices?.[0]?.message?.content;
+    if (!rawText) {
+      lastErr = `empty OpenRouter ${model} response`;
+      continue;
+    }
+    return parseAIJson(rawText);
+  }
+
+  if (OPENROUTER_MODELS.every((m) => exhaustedProviders.has(`openrouter:${m}`))) {
+    exhaustedProviders.add("openrouter");
+  }
+  throw new Error(lastErr);
+}
+
+async function callGemini(
+  apiKey: string,
+  userPrompt: string,
+  exhaustedProviders: Set<string>,
+): Promise<{ status: string; reason: string }> {
   const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
   const resp = await fetch(endpoint, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "x-goog-api-key": GEMINI_API_KEY,
+      "x-goog-api-key": apiKey,
     },
     body: JSON.stringify({
       systemInstruction: {
-        parts: [{ text: sys }],
+        parts: [{ text: SYSTEM_PROMPT }],
       },
       contents: [
         {
           role: "user",
-          parts: [
-            { text: `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}` },
-          ],
+          parts: [{ text: userPrompt }],
         },
       ],
       generationConfig: {
@@ -150,20 +297,59 @@ When in doubt between "ordered" and "hot_lead", choose "hot_lead". A random 4-di
     }),
   });
 
-  if (resp.status === 429) throw new Error("rate_limited");
-  if (resp.status === 402 || resp.status === 403) throw new Error("gemini_api_forbidden_or_quota_exceeded");
-  if (!resp.ok) throw new Error(`Gemini API ${resp.status}: ${await resp.text()}`);
+  if (isExhaustingStatus(resp.status)) {
+    exhaustedProviders.add("gemini");
+    throw new Error(`Gemini auth/quota/rate_limit ${resp.status}`);
+  }
+  if (!resp.ok) {
+    const txt = await resp.text().catch(() => "");
+    throw new Error(`Gemini API ${resp.status}: ${txt.slice(0, 160)}`);
+  }
 
   const j: any = await resp.json();
   const rawText: string | undefined = j?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawText) throw new Error("empty Gemini response");
 
-  const cleaned = rawText.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
-  const parsed = JSON.parse(cleaned);
-  return {
-    status: typeof parsed?.status === "string" ? parsed.status : "intake",
-    reason: typeof parsed?.reason === "string" ? parsed.reason : "AI classification completed",
-  };
+  return parseAIJson(rawText);
+}
+
+async function classifyWithAI(
+  name: string | null,
+  msgs: { from: string; text: string }[],
+  exhaustedProviders: Set<string>,
+): Promise<ClassificationResult> {
+  if (!msgs.length) return { status: "intake", reason: "no messages", provider: null };
+
+  const transcript = msgs.map((m) => `${m.from === "page" ? "Page" : "Customer"}: ${m.text}`).join("\n");
+  const userPrompt = `Customer: ${name ?? "Unknown"}\n\nFull chat (oldest first):\n${transcript}`;
+
+  const providers: Array<{
+    name: ProviderName;
+    key: string | undefined;
+    fn: (apiKey: string, prompt: string, exhausted: Set<string>) => Promise<{ status: string; reason: string }>;
+  }> = [
+    { name: "groq", key: Deno.env.get("GROQ_API_KEY"), fn: callGroq },
+    { name: "openrouter", key: Deno.env.get("OPENROUTER_API_KEY"), fn: callOpenRouter },
+    { name: "gemini", key: Deno.env.get("GEMINI_API_KEY"), fn: callGemini },
+  ];
+
+  const failures: string[] = [];
+
+  for (const p of providers) {
+    if (!p.key || exhaustedProviders.has(p.name)) continue;
+    try {
+      const res = await p.fn(p.key, userPrompt, exhaustedProviders);
+      return { ...res, provider: p.name };
+    } catch (e) {
+      failures.push(`${p.name}: ${(e as Error).message}`);
+    }
+  }
+
+  throw new Error(
+    failures.length
+      ? `All AI providers failed (${failures.join(" | ")})`
+      : "No available AI providers (all configured providers exhausted or unconfigured)",
+  );
 }
 
 Deno.serve(async (req) => {
@@ -214,9 +400,12 @@ Deno.serve(async (req) => {
       return new Date(c.last_interaction) > new Date(c.last_analyzed_at);
     });
 
-    if (!Deno.env.get("GEMINI_API_KEY")) {
+    if (!Deno.env.get("GROQ_API_KEY") && !Deno.env.get("OPENROUTER_API_KEY") && !Deno.env.get("GEMINI_API_KEY")) {
       return json(
-        { error: "GEMINI_API_KEY is not configured. Set it via `supabase secrets set GEMINI_API_KEY=...` in your Supabase project." },
+        {
+          error:
+            "No AI provider keys configured. Set GROQ_API_KEY, OPENROUTER_API_KEY, and/or GEMINI_API_KEY via `supabase secrets set`.",
+        },
         503,
       );
     }
@@ -228,7 +417,21 @@ Deno.serve(async (req) => {
     const hasIg = targets.some((c: any) => c.platform === "instagram");
     const igUserId = hasIg ? await resolveIgUserId(pageId, token) : null;
 
-    const out: Record<string, number> & { processed: number; skipped: number; errors: string[] } = {
+    const exhaustedProviders = new Set<string>();
+    const providersUsed: Record<string, number> = {};
+
+    const out: Record<string, unknown> & {
+      processed: number;
+      skipped: number;
+      ordered: number;
+      hot_lead: number;
+      potential: number;
+      info_seeker: number;
+      not_interested: number;
+      intake: number;
+      errors: string[];
+      providers_used: Record<string, number>;
+    } = {
       processed: 0,
       skipped: (cust?.length ?? 0) - targets.length,
       ordered: 0,
@@ -238,12 +441,16 @@ Deno.serve(async (req) => {
       not_interested: 0,
       intake: 0,
       errors: [],
+      providers_used: providersUsed,
     };
 
     for (const c of targets) {
       try {
         const msgs = await fetchMessagesForPsid(pageId, igUserId, token, c.fb_psid, c.platform);
-        const r = await classifyWithAI(c.name, msgs);
+        const r = await classifyWithAI(c.name, msgs, exhaustedProviders);
+        if (r.provider) {
+          providersUsed[r.provider] = (providersUsed[r.provider] ?? 0) + 1;
+        }
         const newStatus = (CATEGORIES as readonly string[]).includes(r.status) ? r.status : "intake";
         const nowIso = new Date().toISOString();
         const updatePayload: Record<string, unknown> = {
@@ -281,7 +488,7 @@ Deno.serve(async (req) => {
             reason: r.reason,
           });
         }
-        out[newStatus] = (out[newStatus] ?? 0) + 1;
+        out[newStatus] = ((out[newStatus] as number) ?? 0) + 1;
         out.processed++;
       } catch (e) {
         out.errors.push(`${c.fb_psid}: ${(e as Error).message}`);
